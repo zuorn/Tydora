@@ -637,6 +637,7 @@
       "unpin": "Unpin",
       "minimize": "Minimize",
       "maximize": "Maximize",
+      "restore": "Restore",
       "close": "Close"
     },
     "menu": {
@@ -1175,6 +1176,7 @@
     "pdfLoadFailed": "PDF failed to load",
     "unsupportedType": "Cannot preview this file type",
     "unsupportedHint": "Open this file with an external program",
+    "fileTooLarge": "File is too large (over 100MB) to preview in the app. Please open it with the system default application",
     "resetZoom": "Reset Zoom"
   },
   "exportPreview": {
@@ -1231,6 +1233,7 @@
     "level": "Level {{level}}",
     "minimize": "Minimize",
     "maximize": "Maximize",
+    "restore": "Restore",
     "close": "Close"
   },
   "vaultManager": {

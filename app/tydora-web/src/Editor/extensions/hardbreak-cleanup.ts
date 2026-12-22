@@ -4,39 +4,54 @@ import { Node } from "@tiptap/pm/model";
 
 /**
  * 内联原子节点类型列表，这些节点前后的 hardBreak 需要被自动清理
- * 防止 Shift+Enter 在卡片/标签/链接前后产生多余空行
+ * 防止 Shift+Enter 在卡片/标签前后产生多余空行
+ *
+ * 注意：image 不在名单内（issue #86）——图片是普通内联内容，
+ * 连续多行 `[![badge](img)](link)`（无空行）解析为同一段落内的
+ * image + hardBreak 序列，换行是用户有意书写的合法 Markdown 硬换行，
+ * 清理会导致徽章丢行、保存时行结构被改写。
  */
-const INLINE_ATOM_TYPES = new Set(["tag", "wikiLink", "image"]);
+const INLINE_ATOM_TYPES = new Set(["tag", "wikiLink"]);
 
-function removeHardBreaksAroundInlineAtoms(state: EditorState): Transaction | null {
+export function removeHardBreaksAroundInlineAtoms(state: EditorState): Transaction | null {
   const { tr, doc } = state;
-  let modified = false;
+  // 一次遍历只「收集」待删区间，不边遍历边删除：
+  // descendants 的位置基于原始 doc，若连续 tr.delete，后续坐标会整体左移，
+  // 导致删错节点（吃内容）甚至越界抛 RangeError（issue #86 撤销崩溃）。
+  // 用 Map 按起始位置去重：两个相邻原子节点共用的 hardBreak 会被前后各检测到一次。
+  const ranges = new Map<number, number>(); // from -> to
 
   doc.descendants((node: Node, pos: number) => {
     if (!INLINE_ATOM_TYPES.has(node.type.name)) return true;
 
-    // 检查节点前面的 hardBreak
+    // 节点前面的 hardBreak
     const $before = doc.resolve(pos);
     const nodeBefore = $before.nodeBefore;
     if (nodeBefore?.type.name === "hardBreak") {
-      const deleteFrom = pos - nodeBefore.nodeSize;
-      tr.delete(deleteFrom, pos);
-      modified = true;
+      ranges.set(pos - nodeBefore.nodeSize, pos);
     }
 
-    // 检查节点后面的 hardBreak
+    // 节点后面的 hardBreak
     const endPos = pos + node.nodeSize;
     const $after = doc.resolve(endPos);
     const nodeAfter = $after.nodeAfter;
     if (nodeAfter?.type.name === "hardBreak") {
-      tr.delete(endPos, endPos + nodeAfter.nodeSize);
-      modified = true;
+      ranges.set(endPos, endPos + nodeAfter.nodeSize);
     }
 
     return true;
   });
 
-  return modified ? tr : null;
+  if (ranges.size === 0) return null;
+
+  // 从后往前删除：每个区间恰好覆盖一个 hardBreak 节点、互不重叠，
+  // 倒序执行时前面的删除不会影响后面区间的坐标
+  const sorted = [...ranges.entries()].sort((a, b) => b[0] - a[0]);
+  for (const [from, to] of sorted) {
+    tr.delete(from, to);
+  }
+
+  return tr;
 }
 
 /**

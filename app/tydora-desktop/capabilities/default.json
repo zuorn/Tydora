@@ -61,6 +61,10 @@
       "identifier": "fs:allow-exists",
       "allow": [{ "path": "**" }]
     },
+    {
+      "identifier": "fs:allow-stat",
+      "allow": [{ "path": "**" }]
+    },
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",

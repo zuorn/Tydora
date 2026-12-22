@@ -102,6 +102,35 @@ fn filter_markdown_paths(args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// 打开从外部传入的 Markdown 文件路径（命令行参数 / macOS Open Documents 事件）。
+/// single_instance 回调（Windows/Linux 热启动）与 RunEvent::Opened（macOS，issue #87）共用。
+fn open_external_paths(app: &tauri::AppHandle, md_paths: &[String]) {
+    if let Some(path) = md_paths.last() {
+        // 主窗口可能正在销毁（无仓库时前端已调用 close 并标记
+        // MainWindowClosing）。此时调用 show/emit 会触发 Windows
+        // "PostMessage failed（0x80070578 无效的窗口句柄）"，
+        // 必须先用 is_main_window_alive() 判断窗口是否仍然有效
+        if is_main_window_alive(app) {
+            if let Some(win) = app.get_webview_window("main") {
+                // 主窗口可能处于隐藏状态（启动初期或无仓库时），先显示再聚焦，
+                // 确保用户能看到打开的文件
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+                // 同时放入待打开队列：若事件发出时前端监听尚未注册（应用启动初期），
+                // 由前端的延迟二次拉取接管，确保文件不丢失
+                if let Some(state) = app.try_state::<PendingFiles>() {
+                    state.0.lock().unwrap().push(path.clone());
+                }
+                let _ = app.emit_to("main", "open-file-external", path);
+            }
+        } else {
+            // 主窗口已关闭或正在销毁（仍有其他窗口存活）：在新编辑器窗口中打开文件
+            let _ = spawn_editor_window(app, path, None, None, None, None);
+        }
+    }
+}
+
 /// URL 百分号解码，将 %XX 转换为对应字节，最终返回解码后的字符串
 fn percent_decode(s: &str) -> String {
     let mut bytes = Vec::with_capacity(s.len());
@@ -2107,32 +2136,10 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // 应用已运行时双击 .md 文件：把文件路径转发给主窗口
+            // 应用已运行时双击 .md 文件（Windows/Linux 通过 argv 转发）：
+            // 把文件路径转发给主窗口，逻辑与 macOS RunEvent::Opened 共用
             let md_paths = filter_markdown_paths(&args);
-            if let Some(path) = md_paths.last() {
-                // 主窗口可能正在销毁（无仓库时前端已调用 close 并标记
-                // MainWindowClosing）。此时调用 show/emit 会触发 Windows
-                // "PostMessage failed（0x80070578 无效的窗口句柄）"，
-                // 必须先用 is_main_window_alive() 判断窗口是否仍然有效
-                if is_main_window_alive(app) {
-                    if let Some(win) = app.get_webview_window("main") {
-                        // 主窗口可能处于隐藏状态（启动初期或无仓库时），先显示再聚焦，
-                        // 确保用户能看到打开的文件
-                        let _ = win.show();
-                        let _ = win.unminimize();
-                        let _ = win.set_focus();
-                        // 同时放入待打开队列：若事件发出时前端监听尚未注册（应用启动初期），
-                        // 由前端的延迟二次拉取接管，确保文件不丢失
-                        if let Some(state) = app.try_state::<PendingFiles>() {
-                            state.0.lock().unwrap().push(path.clone());
-                        }
-                        let _ = app.emit_to("main", "open-file-external", path);
-                    }
-                } else {
-                    // 主窗口已关闭或正在销毁（仍有其他窗口存活）：在新编辑器窗口中打开文件
-                    let _ = spawn_editor_window(app, path, None, None, None, None);
-                }
-            }
+            open_external_paths(app, &md_paths);
         }))
         .register_uri_scheme_protocol("local-file", |_ctx, request| {
             // request.uri().path() 返回类似 "/D%3A%2Fpath%2Fto%2Ffile.png" 的路径
@@ -2302,6 +2309,25 @@ pub fn run() {
             emit_boot_timing(app, "setup_ready");
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, _event| {
+            // macOS：Finder 双击文件经 Apple Event（kAEOpenDocuments）传入路径，
+            // Tauri v2 派发为 RunEvent::Opened，不进 argv 也不进 single_instance
+            // 回调，必须在此承接（issue #87）。
+            // Windows/Linux 仍走 argv / single_instance，此分支不参与编译。
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                let raw_paths: Vec<String> = urls
+                    .into_iter()
+                    // 只承接文件 URL；tydora:// 等 scheme 深链不在此处理
+                    .filter(|u| u.scheme() == "file")
+                    // to_file_path 自动完成百分号解码并保留 Unicode（中文/空格路径）
+                    .filter_map(|u| u.to_file_path().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                let md_paths = filter_markdown_paths(&raw_paths);
+                open_external_paths(_app_handle, &md_paths);
+            }
+        });
 }

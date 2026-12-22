@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { readFile } from "@tauri-apps/plugin-fs";
+import { readFile, stat } from "@tauri-apps/plugin-fs";
+import { convertFileSrc } from "@tauri-apps/api/core";
 
 type FileType = "image" | "video" | "audio" | "pdf" | "unsupported";
 
@@ -53,14 +54,8 @@ function getMimeType(fileName: string): string {
   return mimeMap[ext] || "application/octet-stream";
 }
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
+// 兜底全量读取的大小上限：超过则不再读入内存，避免大文件 OOM（issue #84）
+const MAX_FALLBACK_SIZE = 100 * 1024 * 1024; // 100MB
 
 interface FilePreviewProps {
   filePath: string;
@@ -71,13 +66,98 @@ export default function FilePreview({ filePath, onBack }: FilePreviewProps) {
   const { t } = useTranslation();
   const [fileSrc, setFileSrc] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [scale, setScale] = useState(1);
+  // 兜底 Blob URL 需要在切换文件/卸载时释放，避免内存泄漏
+  const blobUrlRef = useRef<string | null>(null);
+  // 兜底只尝试一次：blob 也失败时直接报错，不再循环
+  const fallbackTriedRef = useRef(false);
 
   const fileName = filePath.split(/[/\\]/).pop() || filePath;
   const fileType = getFileType(fileName);
   const mimeType = getMimeType(fileName);
   const canZoom = fileType === "image";
+
+  const revokeBlob = useCallback(() => {
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+  }, []);
+
+  // 兜底加载：asset 协议失败（仓库外路径、特殊字符等）时，
+  // 读取文件转 Blob URL（不做 base64 字符串拷贝），并限制文件大小
+  const loadFallback = useCallback(async () => {
+    if (fallbackTriedRef.current) return;
+    fallbackTriedRef.current = true;
+    try {
+      setLoading(true);
+      setError(null);
+      const info = await stat(filePath);
+      if (info.size > MAX_FALLBACK_SIZE) {
+        setError(t("filePreview.fileTooLarge"));
+        return;
+      }
+      const bytes = await readFile(filePath);
+      revokeBlob();
+      const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+      blobUrlRef.current = url;
+      setFileSrc(url);
+    } catch (e) {
+      setError(t("filePreview.fileLoadFailed") + (e as Error).message);
+      console.error("加载文件失败:", e);
+    } finally {
+      setLoading(false);
+    }
+  }, [filePath, mimeType, t, revokeBlob]);
+
+  // 主路径：asset 协议流式加载（零读取、零拷贝，支持 Range 请求，
+  // 视频/音频可拖动进度条，大 PDF 渐进加载），不再把文件读进内存转 data URL
+  useEffect(() => {
+    fallbackTriedRef.current = false;
+    setError(null);
+    setLoading(false);
+    setScale(1);
+    revokeBlob();
+
+    // unsupported 类型完全不读文件，直接显示占位
+    if (fileType === "unsupported") {
+      setFileSrc("");
+      return;
+    }
+
+    const assetUrl = convertFileSrc(filePath);
+    setFileSrc(assetUrl);
+
+    // PDF 的 iframe onError 不可靠：主动探测 asset URL 可用性。
+    // Range 只取 1 字节并立即取消响应体，即使协议不支持 Range 也不会下载整个文件
+    if (fileType !== "pdf") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(assetUrl, { headers: { Range: "bytes=0-0" } });
+        void res.body?.cancel().catch(() => {});
+        if (!cancelled && !res.ok) void loadFallback();
+      } catch {
+        if (!cancelled) void loadFallback();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, fileType, loadFallback, revokeBlob]);
+
+  // 卸载时释放 Blob URL
+  useEffect(() => revokeBlob, [revokeBlob]);
+
+  // 媒体元素加载失败：先尝试一次兜底，兜底也失败才报错
+  const handleMediaError = useCallback((failedKey: string) => {
+    if (!fallbackTriedRef.current) {
+      void loadFallback();
+    } else {
+      setError(t(failedKey));
+    }
+  }, [loadFallback, t]);
 
   // 滚轮缩放处理
   const handleWheel = useCallback((e: React.WheelEvent) => {
@@ -91,25 +171,6 @@ export default function FilePreview({ filePath, onBack }: FilePreviewProps) {
   const handleResetScale = useCallback(() => {
     setScale(1);
   }, []);
-
-  useEffect(() => {
-    const loadFile = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        const content = await readFile(filePath);
-        const base64 = arrayBufferToBase64(content.buffer);
-        const dataUrl = `data:${mimeType};base64,${base64}`;
-        setFileSrc(dataUrl);
-      } catch (e) {
-        setError(t("filePreview.fileLoadFailed") + (e as Error).message);
-        console.error("加载文件失败:", e);
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadFile();
-  }, [filePath, mimeType]);
 
   const renderPreview = () => {
     if (loading) {
@@ -142,10 +203,7 @@ export default function FilePreview({ filePath, onBack }: FilePreviewProps) {
               alt={fileName}
               className="preview-image"
               style={{ transform: `scale(${scale})` }}
-              onError={(e) => {
-                e.preventDefault();
-                setError(t("filePreview.imageLoadFailed"));
-              }}
+              onError={() => handleMediaError("filePreview.imageLoadFailed")}
             />
           </div>
         );
@@ -158,10 +216,7 @@ export default function FilePreview({ filePath, onBack }: FilePreviewProps) {
               className="preview-video"
               controls
               autoPlay={false}
-              onError={(e) => {
-                e.preventDefault();
-                setError(t("filePreview.videoLoadFailed"));
-              }}
+              onError={() => handleMediaError("filePreview.videoLoadFailed")}
             />
           </div>
         );
@@ -175,10 +230,7 @@ export default function FilePreview({ filePath, onBack }: FilePreviewProps) {
               src={fileSrc}
               className="preview-audio"
               controls
-              onError={(e) => {
-                e.preventDefault();
-                setError(t("filePreview.audioLoadFailed"));
-              }}
+              onError={() => handleMediaError("filePreview.audioLoadFailed")}
             />
           </div>
         );
@@ -190,10 +242,7 @@ export default function FilePreview({ filePath, onBack }: FilePreviewProps) {
               src={fileSrc}
               className="preview-pdf"
               title={fileName}
-              onError={(e) => {
-                e.preventDefault();
-                setError(t("filePreview.pdfLoadFailed"));
-              }}
+              onError={() => handleMediaError("filePreview.pdfLoadFailed")}
             />
           </div>
         );

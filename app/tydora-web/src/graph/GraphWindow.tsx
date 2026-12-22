@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useWindowMaximized } from "../hooks/useWindowMaximized";
 import { emit } from "@tauri-apps/api/event";
 import { LinkIndexService } from "../wikilink";
 import { useVaultWatcher } from "../services";
@@ -97,6 +98,9 @@ export default function GraphWindow() {
     }
   }, []);
 
+  // 最大化状态：去圆角 + 按钮切换「还原」（issue #83）
+  const isWindowMaximized = useWindowMaximized();
+
   return (
     <div className="graph-window">
       <div className="graph-window-titlebar" data-tauri-drag-region>
@@ -117,9 +121,16 @@ export default function GraphWindow() {
               <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" strokeWidth="1.2" />
             </svg>
           </button>
-          <button className="graph-window-btn" onClick={handleToggleMaximize} title="最大化">
+          <button className="graph-window-btn" onClick={handleToggleMaximize} title={isWindowMaximized ? "还原" : "最大化"}>
             <svg width="10" height="10" viewBox="0 0 10 10">
-              <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              {isWindowMaximized ? (
+                <>
+                  <path d="M3 1.5h5.5v5.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  <rect x="1" y="3" width="5.5" height="5.5" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                </>
+              ) : (
+                <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              )}
             </svg>
           </button>
           <button className="graph-window-btn graph-window-close" onClick={handleClose} title="关闭">

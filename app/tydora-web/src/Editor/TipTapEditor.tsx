@@ -244,7 +244,9 @@ function scrollEditorToHeading(
 
 /** macOS WKWebView：折叠选区后清掉原生 Selection 残留（尤其跨块选区后点击）。 */
 function syncCollapsedDomSelection(view: EditorView | null | undefined, force = false) {
-  if (!view) return;
+  // 组合输入期间 WebKit 的选区是未折叠的预编辑区间。清掉它会结束组合，
+  // 把拼音串（而不是候选词）写进文档。
+  if (!view || view.composing) return;
   const { empty, from } = view.state.selection;
   if (!empty) return;
   const domSel = window.getSelection();
@@ -1471,6 +1473,13 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
         // 导致光标不再闪烁。此时重新同步 DOM 选区即可恢复光标闪烁。
         if (ed.isEmpty && ed.isFocused) {
           requestAnimationFrame(() => {
+            // 帧回调执行时编辑器可能已销毁（issue #69）
+            if (!isEditorAlive(ed)) return;
+            // IME 组合期间禁止 focus()：重置 DOM 选区会终结 WKWebView 的组合
+            // 会话，把拼音预编辑串原样写进文档（issue #79：空行转标题后打字，
+            // 文档恰为空、搜狗逐音节组合间隙反复触发本回调）
+            const view = getEditorView(ed);
+            if (view?.composing) return;
             if (ed.isEmpty && ed.isFocused) {
               ed.commands.focus();
             }
@@ -1538,6 +1547,10 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
             // 外层 const 可能指向已销毁实例，必须经 ref 取当前存活实例。
             const editor = liveEditorRef.current;
             if (!editor || editor.isDestroyed) return false;
+
+            // IME 组合输入中（如搜狗拼音选词的空格/数字键，keyCode 229）：
+            // 一律放行给输入法，不做任何快捷键拦截，避免打断组合会话（issue #79）
+            if (event.isComposing || event.keyCode === 229) return false;
 
             // 拦截 Ctrl+/（防止被当作 HTML 注释快捷键，模式切换由 App.tsx 全局处理）
             if ((event.ctrlKey || event.metaKey) && event.key === "/") {
@@ -1800,7 +1813,11 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
           activeVaultPathRef.current ?? null
         );
 
-        editor.chain().focus().setImage({
+        // await 期间（含目录选择弹窗）编辑器可能已重建/销毁：
+        // 续体必须重取当前存活实例，不能用调用时捕获的旧 editor（issue #69）
+        const ed = liveEditorRef.current;
+        if (!isEditorAlive(ed)) return;
+        ed.chain().focus().setImage({
           src: result.markdownRef,
           alt: file.name,
           "data-abs-path": result.savedPath,
@@ -1908,13 +1925,13 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
     // 数学公式弹窗取消
     const handleMathDialogCancel = useCallback(() => {
       setMathDialog(null);
-      editor?.commands.focus();
+      if (isEditorAlive(editor)) editor.commands.focus();
     }, [editor]);
 
     // 链接弹窗取消
     const handleLinkDialogCancel = useCallback(() => {
       setLinkDialog(null);
-      editor?.commands.focus();
+      if (isEditorAlive(editor)) editor.commands.focus();
     }, [editor]);
 
     // 将编辑中的链接源码恢复为渲染后的链接
@@ -2196,7 +2213,7 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
         handled = true;
       } else if (action.startsWith("table.")) {
         const ed = vimEditorRef.current;
-        if (!ed) return false;
+        if (!isEditorAlive(ed)) return false;
         const op = action.slice("table.".length);
         try {
           switch (op) {
@@ -2600,6 +2617,11 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
         // flag 会残留，此处清除，避免吞掉后续同步
         isInternalRef.current = false;
       } else {
+        // IME 组合期间不做外部内容同步：setContent/差异补丁会重建 DOM 并
+        // 终结 WKWebView 的组合会话（issue #79）。组合结束后的下一次
+        // onUpdate 会带着最新文档内容重新对齐 value。
+        const view = getEditorView(editor);
+        if (view?.composing) return;
         const currentContent = getMarkdownSafe(editor);
         // storage.markdown 未就绪时：不比较，保守地不同步（避免覆盖文档内容/引发 setContent 震荡）。
         // 下一帧 onUpdate 回调里会带着 md 再执行 onChange，不会因此丢失 value。
@@ -2708,7 +2730,10 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
     useEffect(() => {
       const prevMode = prevModeForCursorRef.current;
       prevModeForCursorRef.current = mode;
-      if (!editor) return;
+      // 模式切换可能与编辑器重建/销毁竞争（设置/Vim 开关触发 extensionsSignature
+      // 变化、窗格关闭）：已销毁实例上 .chain() 会抛
+      // "Cannot read properties of null (reading 'chain')"（issue #69）
+      if (!isEditorAlive(editor)) return;
 
       if (mode === "sv" && prevMode === "ir") {
         // IR → SV：把持续记录到的 PM 光标映射为 Markdown 源码偏移，

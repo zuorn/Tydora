@@ -637,6 +637,7 @@
       "unpin": "取消固定",
       "minimize": "最小化",
       "maximize": "最大化",
+      "restore": "还原",
       "close": "关闭"
     },
     "menu": {
@@ -1175,6 +1176,7 @@
     "pdfLoadFailed": "PDF 加载失败",
     "unsupportedType": "无法预览此类型文件",
     "unsupportedHint": "您可以使用外部程序打开此文件",
+    "fileTooLarge": "文件过大（超过 100MB），无法在应用内预览，请使用系统默认应用打开",
     "resetZoom": "重置缩放"
   },
   "exportPreview": {
@@ -1231,6 +1233,7 @@
     "level": "{{level}} 级",
     "minimize": "最小化",
     "maximize": "最大化",
+    "restore": "还原",
     "close": "关闭"
   },
   "vaultManager": {

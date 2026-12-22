@@ -55,6 +55,13 @@ html.platform-macos #root {
   clip-path: inset(0 round 12px);
 }
 
+/* 最大化：去掉圆角与裁剪，窗口内容占满屏幕（issue #83）。
+   须放在上方各平台规则之后：选择器优先级相同，靠书写顺序覆盖。 */
+html[data-maximized] #root {
+  border-radius: 0;
+  clip-path: none;
+}
+
 /* macOS 原生红绿灯占位（与 trafficLightPosition y=11、约 36px 顶栏对齐） */
 :root {
   --mac-traffic-lights-width: 0px;

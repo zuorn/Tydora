@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { useWindowMaximized } from '../hooks/useWindowMaximized';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { ReactFlowProvider } from '@xyflow/react';
@@ -166,6 +167,9 @@ export default function CanvasWindow() {
     }
   }, []);
 
+  // 最大化状态：去圆角 + 按钮切换「还原」（issue #83）
+  const isWindowMaximized = useWindowMaximized();
+
   // Ctrl+S save
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -271,9 +275,16 @@ export default function CanvasWindow() {
               <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" strokeWidth="1.2" />
             </svg>
           </button>
-          <button className="canvas-window-btn" onClick={handleToggleMaximize} title="最大化">
+          <button className="canvas-window-btn" onClick={handleToggleMaximize} title={isWindowMaximized ? "还原" : "最大化"}>
             <svg width="10" height="10" viewBox="0 0 10 10">
-              <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              {isWindowMaximized ? (
+                <>
+                  <path d="M3 1.5h5.5v5.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  <rect x="1" y="3" width="5.5" height="5.5" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                </>
+              ) : (
+                <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              )}
             </svg>
           </button>
           <button className="canvas-window-btn canvas-window-close" onClick={handleClose} title="关闭">

@@ -31,6 +31,11 @@
   transition: background-color 0s;
 }
 
+/* 鼠标靠近滚动条区域时显示（保留 0.15s 淡入） */
+.tiptap-editor[data-scrollbar-hover]::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb, var(--border));
+}
+
 .tiptap-editor::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover, var(--text-secondary));
 }
@@ -40,7 +45,8 @@
   scrollbar-color: transparent transparent;
 }
 
-.tiptap-editor[data-scrolling] {
+.tiptap-editor[data-scrolling],
+.tiptap-editor[data-scrollbar-hover] {
   scrollbar-color: var(--scrollbar-thumb, var(--border)) var(--scrollbar-track, transparent);
 }
 
@@ -67,6 +73,11 @@
   transition: background-color 0s;
 }
 
+/* 鼠标靠近滚动条区域时显示（保留 0.15s 淡入） */
+.cm-editor .cm-scroller[data-scrollbar-hover]::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb, var(--border));
+}
+
 .cm-editor .cm-scroller::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover, var(--text-secondary));
 }
@@ -76,7 +87,8 @@
   scrollbar-color: transparent transparent;
 }
 
-.cm-editor .cm-scroller[data-scrolling] {
+.cm-editor .cm-scroller[data-scrolling],
+.cm-editor .cm-scroller[data-scrollbar-hover] {
   scrollbar-color: var(--scrollbar-thumb, var(--border)) var(--scrollbar-track, transparent);
 }
 
@@ -294,6 +306,23 @@ html.platform-macos .tiptap-editor .tiptap {
 .hide-ir-line-numbers .tiptap> :where(p, h1, h2, h3, h4, h5, h6, blockquote, pre, hr, .tableWrapper, .code-block-toolbar-wrapper, [data-type="frontmatter"])::before,
 .hide-ir-line-numbers .tiptap li::before {
   content: none;
+}
+
+/*
+ * macOS WKWebView：空的 h1–h6 若是 position:relative（行号 ::before 的包含块），
+ * 第一次拼音上屏会把预编辑串写进标题。标题改回 static，行号改用右浮动进
+ * 右侧留白，不再把标题本身变成定位包含块。
+ */
+html.platform-macos .tiptap-editor .tiptap > :where(h1, h2, h3, h4, h5, h6) {
+  position: static;
+}
+
+html.platform-macos .tiptap-editor .tiptap > :where(h1, h2, h3, h4, h5, h6)::before {
+  position: static;
+  float: right;
+  right: auto;
+  top: auto;
+  margin: 0 -2.25rem 0 0;
 }
 
 /* 标题 — 纵向间距由 .tiptap 的 flex gap / padding-top 负责，避免 margin 选区横条 */
@@ -1169,12 +1198,22 @@ html.platform-macos .tiptap-editor .tiptap {
 }
 
 /* 有 heading 时：icon 是 heading 的 inline widget（渲染为 <h1> 子元素），
-   相对 h1 绝对定位到行号列（right: -2.25rem 与行号 ::before 同一列） */
+   放到行号列（right: -2.25rem 与行号同一列）。
+   macOS 上标题不能 position:relative，否则空标题的中文输入法会把拼音写进去，
+   所以这里改用与行号相同的右浮动。 */
 .bullet-list-mindmap-icon.heading-icon {
   position: absolute;
   right: -2.25rem;
   top: 0;
   z-index: 1;
+}
+
+html.platform-macos .bullet-list-mindmap-icon.heading-icon {
+  position: static;
+  float: right;
+  right: auto;
+  top: auto;
+  margin: 0 -2.25rem 0 0;
 }
 
 /* 无 heading 时（bulletList/taskList widget）：icon 作为首个 li 的子元素，

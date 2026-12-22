@@ -6,12 +6,14 @@ import "./FindReplaceDialog.css";
 interface FindReplaceDialogProps {
   editorHandle: EditorHandle | null;
   mode: "find" | "replace";
+  /** 每次触发查找/替换快捷键时递增；用于在对话框已打开时重新聚焦输入框 */
+  focusTick?: number;
   onClose: () => void;
 }
 
 const DEBOUNCE_DELAY = 180; // ms — 防抖延迟，用户停止输入 180ms 后才执行搜索
 
-export default function FindReplaceDialog({ editorHandle, mode: initialMode, onClose }: FindReplaceDialogProps) {
+export default function FindReplaceDialog({ editorHandle, mode: initialMode, focusTick, onClose }: FindReplaceDialogProps) {
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounce(query, DEBOUNCE_DELAY);
   const [replaceText, setReplaceText] = useState("");
@@ -20,14 +22,17 @@ export default function FindReplaceDialog({ editorHandle, mode: initialMode, onC
   const [showReplace, setShowReplace] = useState(initialMode === "replace");
   const findInputRef = useRef<HTMLInputElement>(null);
 
-  // Auto-focus find input on mount / mode change
+  // Auto-focus find input on mount / mode change / re-trigger (focusTick)
+  // 场景：搜索框已打开时点击正文，焦点移到编辑器；再按 Ctrl+F 时
+  // mode 不变、组件不重挂载，靠 focusTick 变化重新聚焦并全选已有关键词
   useEffect(() => {
     // 延迟聚焦，确保编辑器的 selectMatch 调用不会抢走焦点
     const timer = setTimeout(() => {
       findInputRef.current?.focus();
+      findInputRef.current?.select();
     }, 50);
     return () => clearTimeout(timer);
-  }, [initialMode]);
+  }, [initialMode, focusTick]);
 
   // Perform search when query changes
   const doSearch = useCallback((q: string) => {

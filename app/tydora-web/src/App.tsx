@@ -70,6 +70,7 @@ const EmbeddedCanvasView = lazy(async () => {
 });
 import { BookmarkDialog, BookmarksService } from "./Bookmarks";
 import FindReplaceDialog from "./components/FindReplaceDialog";
+import { useWindowMaximized } from "./hooks/useWindowMaximized";
 import "./App.css";
 import "./components/FilePreview.css";
 import "./wikilink/WikiLink.css";
@@ -775,6 +776,63 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
     };
   }, []);
 
+  // 鼠标靠近滚动条区域时显示滚动条：指针进入编辑区右侧/底部滚动条带时
+  // 给滚动容器设置 data-scrollbar-hover（CSS 据此点亮 thumb），移开后移除；
+  // 按住拖动滑块期间保持显示，避免拖拽中途滚动条消失
+  useEffect(() => {
+    const SELECTOR = '.tiptap-editor, .cm-editor .cm-scroller';
+    let hoverTarget: HTMLElement | null = null;
+    let dragging = false;
+
+    const clearHover = () => {
+      hoverTarget?.removeAttribute('data-scrollbar-hover');
+      hoverTarget = null;
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (dragging) return;
+      const el = (e.target as HTMLElement | null)?.closest?.(SELECTOR) as HTMLElement | null;
+      if (!el) {
+        clearHover();
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const size = parseFloat(getComputedStyle(el).getPropertyValue('--scrollbar-size')) || 8;
+      const band = size + 4; // 滚动条宽度 + 少量容差，靠近即显示
+      const nearV = el.scrollHeight > el.clientHeight && rect.right - e.clientX <= band;
+      const nearH = el.scrollWidth > el.clientWidth && rect.bottom - e.clientY <= band;
+      if (nearV || nearH) {
+        if (hoverTarget && hoverTarget !== el) clearHover();
+        hoverTarget = el;
+        el.setAttribute('data-scrollbar-hover', '');
+      } else {
+        clearHover();
+      }
+    };
+
+    const onMouseDown = () => {
+      if (hoverTarget) dragging = true;
+    };
+    const onMouseUp = () => {
+      dragging = false;
+    };
+    const onLeaveWindow = () => {
+      if (!dragging) clearHover();
+    };
+
+    document.addEventListener('mousemove', onMouseMove, { passive: true });
+    document.addEventListener('mousedown', onMouseDown, true);
+    document.addEventListener('mouseup', onMouseUp, true);
+    document.documentElement.addEventListener('mouseleave', onLeaveWindow);
+    return () => {
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mousedown', onMouseDown, true);
+      document.removeEventListener('mouseup', onMouseUp, true);
+      document.documentElement.removeEventListener('mouseleave', onLeaveWindow);
+      clearHover();
+    };
+  }, []);
+
   // 监听编辑器设置变化（设置窗口保存后实时生效）
   useEffect(() => {
     const handleEditorStorage = (e: StorageEvent) => {
@@ -1009,6 +1067,9 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
   const [showExportFormatPicker, setShowExportFormatPicker] = useState(false);
   const [exportPreview, setExportPreview] = useState<{ format: ExportFormat; artifact: BuiltArtifact } | null>(null);
   const [findReplaceDialogMode, setFindReplaceDialogMode] = useState<"find" | "replace" | null>(null);
+  // 每次触发查找/替换时递增，通知已打开的搜索框重新聚焦输入框
+  // （否则搜索框已打开时 state 不变，焦点留在编辑器里无法输入）
+  const [findFocusTick, setFindFocusTick] = useState(0);
 
   // 小红书图文导出分栏
   const [xhsPreviewOpen, setXhsPreviewOpen] = useState(false);
@@ -1467,6 +1528,11 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
       unlistenResize.then((fn) => fn()).catch(() => {});
     };
   }, []);
+
+  // ── 窗口最大化状态（issue #83）──
+  // 最大化时：html 加 data-maximized 去掉 #root 圆角（占满屏幕），
+  // 最大化按钮切换为「还原」图标与提示。逻辑与子窗口共用同一 Hook。
+  const isWindowMaximized = useWindowMaximized();
 
   const handleUpdateDownload = useCallback(async () => {
     if (!updateInfo) return;
@@ -3042,10 +3108,12 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
       if (matchShortcut(e, shortcutsConfig.app["find"])) {
         e.preventDefault();
         setFindReplaceDialogMode("find");
+        setFindFocusTick((t) => t + 1);
       }
       if (matchShortcut(e, shortcutsConfig.app["replace"])) {
         e.preventDefault();
         setFindReplaceDialogMode("replace");
+        setFindFocusTick((t) => t + 1);
       }
     };
     window.addEventListener("keydown", handler);
@@ -4200,6 +4268,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
                       onClick={() => {
                         setMoreMenuOpen(false);
                         setFindReplaceDialogMode("find");
+                        setFindFocusTick((t) => t + 1);
                       }}
                     >
                       <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
@@ -4212,6 +4281,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
                       onClick={() => {
                         setMoreMenuOpen(false);
                         setFindReplaceDialogMode("replace");
+                        setFindFocusTick((t) => t + 1);
                       }}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -4477,9 +4547,21 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
                   <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" strokeWidth="1.2" />
                 </svg>
               </button>
-              <button className="window-control-btn window-controls-native" onClick={handleToggleMaximize} title={t("app.toolbar.maximize")}>
+              <button
+                className="window-control-btn window-controls-native"
+                onClick={handleToggleMaximize}
+                title={isWindowMaximized ? t("app.toolbar.restore") : t("app.toolbar.maximize")}
+              >
                 <svg width="10" height="10" viewBox="0 0 10 10">
-                  <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  {isWindowMaximized ? (
+                    <>
+                      {/* 还原图标：两个错位的方形（后层只画露出的上边与右边） */}
+                      <path d="M3 1.5h5.5v5.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                      <rect x="1" y="3" width="5.5" height="5.5" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                    </>
+                  ) : (
+                    <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  )}
                 </svg>
               </button>
               <button className="window-control-btn window-control-close window-controls-native" onClick={handleClose} title={t("app.toolbar.close")}>
@@ -4504,6 +4586,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
               <FindReplaceDialog
                 editorHandle={editorHandleRef.current}
                 mode={findReplaceDialogMode}
+                focusTick={findFocusTick}
                 onClose={() => setFindReplaceDialogMode(null)}
               />
             )}

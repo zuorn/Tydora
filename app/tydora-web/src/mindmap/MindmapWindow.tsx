@@ -4,6 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { PhysicalSize, PhysicalPosition } from "@tauri-apps/api/dpi";
 import { availableMonitors } from "@tauri-apps/api/window";
 import { clampWindowToMonitor } from "../services/windowState";
+import { useWindowMaximized } from "../hooks/useWindowMaximized";
 import { listen } from "@tauri-apps/api/event";
 import MindmapView, { type MindmapViewHandle } from "./MindmapView";
 import { MINDMAP_SETTINGS_KEY, DEFAULT_MINDMAP } from "../Settings";
@@ -196,6 +197,9 @@ export default function MindmapWindow() {
     }
   }, []);
 
+  // 最大化状态：去圆角 + 按钮切换「还原」（issue #83）
+  const isWindowMaximized = useWindowMaximized();
+
   return (
     <div className="mindmap-window">
       <div className="mindmap-window-titlebar" data-tauri-drag-region>
@@ -260,9 +264,16 @@ export default function MindmapWindow() {
               <line x1="1" y1="5" x2="9" y2="5" stroke="currentColor" strokeWidth="1.2" />
             </svg>
           </button>
-          <button className="mindmap-window-btn" onClick={handleToggleMaximize} title={t("mindmapWindow.maximize")}>
+          <button className="mindmap-window-btn" onClick={handleToggleMaximize} title={isWindowMaximized ? t("mindmapWindow.restore") : t("mindmapWindow.maximize")}>
             <svg width="10" height="10" viewBox="0 0 10 10">
-              <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              {isWindowMaximized ? (
+                <>
+                  <path d="M3 1.5h5.5v5.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                  <rect x="1" y="3" width="5.5" height="5.5" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+                </>
+              ) : (
+                <rect x="1" y="1" width="8" height="8" rx="0.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+              )}
             </svg>
           </button>
           <button className="mindmap-window-btn mindmap-window-close" onClick={handleClose} title={t("mindmapWindow.close")}>

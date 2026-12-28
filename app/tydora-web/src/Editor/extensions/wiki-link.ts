@@ -338,7 +338,9 @@ export const WikiLink = Node.create({
           let link = note || '';
           if (heading) link += '#' + heading;
           if (display) link += '|' + display;
-          state.write(`[[${link}]]`);
+          const md = `[[${link}]]`;
+          // 表格单元格内的裸竖线需转义为 \|，否则会被 GFM 当作列分隔符
+          state.write(state.inTable ? md.replace(/\|/g, "\\|") : md);
         },
         parse: {
           setup(markdownit: any) {

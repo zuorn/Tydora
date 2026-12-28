@@ -820,14 +820,19 @@ const TipTapEditor = forwardRef<EditorHandle, TipTapEditorProps>(
                 serialize(state: any, node: any) {
                   const src = node.attrs.src;
                   if (!src) return;
+                  // 表格单元格内的裸竖线会被 GFM 当作列分隔符，需转义为 \|
+                  // （markdown-it 表格解析的 escapedSplit 会把 \| 还原为 |，往返无损）
+                  const writeImage = (md: string) => {
+                    state.write(state.inTable ? md.replace(/\|/g, "\\|") : md);
+                  };
                   // Obsidian 嵌入图片：保留 `![[name|width]]` 语法
                   if (node.attrs["data-wiki-embed"]) {
-                    state.write(`![[${src}${node.attrs.width ? `|${node.attrs.width}` : ""}]]`);
+                    writeImage(`![[${src}${node.attrs.width ? `|${node.attrs.width}` : ""}]]`);
                     return;
                   }
                   // 缩放宽度以 Obsidian 风格 `![alt|300](src)` 持久化到 Markdown
                   const alt = (node.attrs.alt || "") + (node.attrs.width ? `|${node.attrs.width}` : "");
-                  state.write(
+                  writeImage(
                     "![" + state.esc(alt) + "](" +
                     serializeMarkdownUrl(src) +
                     (node.attrs.title ? ' "' + node.attrs.title.replace(/"/g, '\\"') + '"' : "") +

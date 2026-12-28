@@ -1,7 +1,16 @@
 diff --git a/node_modules/tiptap-markdown/dist/tiptap-markdown.es.js b/node_modules/tiptap-markdown/dist/tiptap-markdown.es.js
-index da5639e..0e34e29 100644
+index da5639e..c1fcbca 100644
 --- a/node_modules/tiptap-markdown/dist/tiptap-markdown.es.js
 +++ b/node_modules/tiptap-markdown/dist/tiptap-markdown.es.js
+@@ -519,7 +519,7 @@ const Table$1 = Table.extend({
+                 state.write(" | ");
+               }
+               const cellContent = col.firstChild;
+-              if (cellContent.textContent.trim()) {
++              if (cellContent && cellContent.childCount > 0) {
+                 state.renderInline(cellContent);
+               }
+             });
 @@ -528,7 +528,14 @@ const Table$1 = Table.extend({
              if (!i) {
                const delimiterRow = Array.from({
@@ -19,9 +28,18 @@ index da5639e..0e34e29 100644
                state.ensureNewLine();
              }
 diff --git a/node_modules/tiptap-markdown/dist/tiptap-markdown.umd.js b/node_modules/tiptap-markdown/dist/tiptap-markdown.umd.js
-index b682117..1d477f7 100644
+index b682117..28f586a 100644
 --- a/node_modules/tiptap-markdown/dist/tiptap-markdown.umd.js
 +++ b/node_modules/tiptap-markdown/dist/tiptap-markdown.umd.js
+@@ -517,7 +517,7 @@ ${element.innerHTML}
+                   state2.write(" | ");
+                 }
+                 const cellContent = col.firstChild;
+-                if (cellContent.textContent.trim()) {
++                if (cellContent && cellContent.childCount > 0) {
+                   state2.renderInline(cellContent);
+                 }
+               });
 @@ -526,7 +526,14 @@ ${element.innerHTML}
                if (!i) {
                  const delimiterRow = Array.from({

@@ -91,31 +91,14 @@ interface DirEntryWithMeta {
   ctime: number | null;
 }
 
-type SortBy = "name" | "created" | "modified";
-type SortOrder = "asc" | "desc";
-
-interface FileSortSettings {
-  sortBy: SortBy;
-  sortOrder: SortOrder;
-}
-
-const DEFAULT_SORT: FileSortSettings = { sortBy: "name", sortOrder: "asc" };
-const SORT_KEY = "zmd-file-sort-settings";
-
-function loadSortSettings(): FileSortSettings {
-  try {
-    const raw = localStorage.getItem(SORT_KEY);
-    return raw ? { ...DEFAULT_SORT, ...JSON.parse(raw) } : DEFAULT_SORT;
-  } catch {
-    return DEFAULT_SORT;
-  }
-}
-
-function saveSortSettings(settings: FileSortSettings): void {
-  try {
-    localStorage.setItem(SORT_KEY, JSON.stringify(settings));
-  } catch {}
-}
+// ── 排序设置 / 比较器：与 FolderView 共享（utils/fileSort） ──
+import {
+  loadSortSettings,
+  saveSortSettings,
+  sortFileEntries,
+  FILE_SORT_CHANGED_EVENT,
+  type FileSortSettings,
+} from "./utils/fileSort";
 
 let currentSortSettings: FileSortSettings = loadSortSettings();
 
@@ -157,9 +140,13 @@ interface SidebarProps {
   onOpenSettings?: () => void;
   /** 是否显示文件类型图标（通用设置） */
   showFileIcons?: boolean;
+  /** 点击文件夹：在编辑区打开画廊视图（设置关闭时为 undefined，保持仅展开/折叠） */
+  onSelectFolder?: (path: string) => void;
+  /** 画廊视图当前展示的文件夹路径（覆盖文件树高亮） */
+  activeFolderPath?: string | null;
 }
 
-interface ContextMenuItem {
+export interface ContextMenuItem {
   label: string;
   icon?: ReactNode;
   onClick: () => void;
@@ -172,23 +159,7 @@ interface ContextMenuItem {
 // ── Helpers ──────────────────────────────────────────────────────────
 
 function sortTreeNodes(nodes: TreeNode[], settings: FileSortSettings = currentSortSettings): TreeNode[] {
-  const { sortBy, sortOrder } = settings;
-  const dir = sortOrder === "asc" ? 1 : -1;
-  return [...nodes].sort((a, b) => {
-    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-    switch (sortBy) {
-      case "created": {
-        const cmp = (a.ctime ?? 0) - (b.ctime ?? 0);
-        return cmp === 0 ? a.name.localeCompare(b.name) : cmp * dir;
-      }
-      case "modified": {
-        const cmp = (a.mtime ?? 0) - (b.mtime ?? 0);
-        return cmp === 0 ? a.name.localeCompare(b.name) : cmp * dir;
-      }
-      default:
-        return a.name.localeCompare(b.name) * dir;
-    }
-  });
+  return sortFileEntries(nodes, settings);
 }
 
 async function loadDirectory(dirPath: string): Promise<TreeNode[]> {
@@ -212,7 +183,7 @@ async function loadDirectory(dirPath: string): Promise<TreeNode[]> {
   }
 }
 
-function pathSep(): string {
+export function pathSep(): string {
   return navigator.platform?.toLowerCase().includes("win") ? "\\" : "/";
 }
 
@@ -231,13 +202,13 @@ function filterWelcomeVaultNodes(nodes: TreeNode[], language: string): TreeNode[
   return [...dirs, ...files];
 }
 
-function joinPath(parent: string, child: string): string {
+export function joinPath(parent: string, child: string): string {
   const sep = pathSep();
   const clean = parent.endsWith("/") || parent.endsWith("\\") ? parent.slice(0, -1) : parent;
   return `${clean}${sep}${child}`;
 }
 
-function parentPath(path: string): string {
+export function parentPath(path: string): string {
   const sep = pathSep();
   const idx = path.lastIndexOf(sep);
   return idx > 0 ? path.substring(0, idx) : path;
@@ -257,7 +228,7 @@ function ancestorDirs(dirPath: string, rootPath: string): string[] {
 }
 
 /** 将绝对路径转换为相对库根目录的路径（不在库内时返回原路径），与顶部菜单「基于库的相对路径」口径一致。 */
-function toVaultRelativePath(p: string, rootPath: string): string {
+export function toVaultRelativePath(p: string, rootPath: string): string {
   const norm = (s: string) => s.replace(/\\/g, "/").replace(/\/+$/, "");
   const root = norm(rootPath);
   const path = norm(p);
@@ -283,7 +254,7 @@ function visibleTreeEqual(a: TreeNode[], b: TreeNode[]): boolean {
   return true;
 }
 
-async function uniqueFilePath(dirPath: string, baseName: string, ext: string): Promise<string> {
+export async function uniqueFilePath(dirPath: string, baseName: string, ext: string): Promise<string> {
   const first = joinPath(dirPath, `${baseName}${ext}`);
   if (!(await exists(first))) return first;
   for (let i = 1; ; i++) {
@@ -292,7 +263,7 @@ async function uniqueFilePath(dirPath: string, baseName: string, ext: string): P
   }
 }
 
-async function uniqueDirPath(dirPath: string, dirName: string): Promise<string> {
+export async function uniqueDirPath(dirPath: string, dirName: string): Promise<string> {
   const first = joinPath(dirPath, dirName);
   if (!(await exists(first))) return first;
   for (let i = 1; ; i++) {
@@ -404,7 +375,7 @@ async function getAllMdFiles(dirPath: string): Promise<string[]> {
 }
 
 /** 重写文件夹内所有 .md 文件的 wiki 链接 */
-async function rewriteWikiLinksForFolder(
+export async function rewriteWikiLinksForFolder(
   oldDirPath: string,
   newDirPath: string,
   vaultPath: string,
@@ -423,7 +394,7 @@ async function rewriteWikiLinksForFolder(
 }
 
 /** 统计文件夹内所有 .md 文件移动后受影响的 wiki 链接数 */
-async function getAffectedLinkCountForFolder(
+export async function getAffectedLinkCountForFolder(
   oldDirPath: string,
   newDirPath: string,
   vaultPath: string,
@@ -554,7 +525,7 @@ async function subtreeMayHoldImages(dir: string): Promise<boolean> {
  * 原地改名（父目录不变）时，若子树内没有任何图片类文件，则整轮文档读取可以跳过；
  * 跨层级移动会让子树内文档指向外部图片的相对引用失效，必须全量判定。
  */
-async function countImagePathsAffected(
+export async function countImagePathsAffected(
   oldFolderPath: string,
   newFolderPath: string,
   vaultPath: string,
@@ -583,7 +554,7 @@ async function countImagePathsAffected(
 }
 
 /** 更新文件夹改名后所有文档中的图片路径 */
-async function updateImagePathsForFolder(
+export async function updateImagePathsForFolder(
   oldFolderPath: string,
   newFolderPath: string,
   vaultPath: string,
@@ -611,7 +582,7 @@ async function updateImagePathsForFolder(
  * 重命名 / 移动单个 .md 文档：文件改名后同步 assets 下按文档隔离的图片目录，
  * 并改写文档内的图片引用。迁移失败不应阻断文件操作本身。
  */
-async function renameDocFile(from: string, to: string, vaultPath: string): Promise<void> {
+export async function renameDocFile(from: string, to: string, vaultPath: string): Promise<void> {
   await rename(from, to);
   if (!from.endsWith(".md") || !to.endsWith(".md")) return;
   try {
@@ -677,7 +648,7 @@ async function searchVaultIncremental(
 
 // ── ContextMenu Component ────────────────────────────────────────────
 
-function ContextMenu({
+export function ContextMenu({
   x,
   y,
   items,
@@ -863,7 +834,7 @@ function ContextMenu({
 
 // ── Context Menu Action Helpers ──────────────────────────────────────
 
-interface FileActions {
+export interface FileActions {
   onOpen: () => void;
   onNewFile: () => void;
   onNewFolder: () => void;
@@ -1002,7 +973,7 @@ function isMarkdownFileName(name: string): boolean {
   return ["md", "markdown", "mdx"].includes(ext);
 }
 
-function getFileMenuItems(
+export function getFileMenuItems(
   actions: FileActions,
   t: (key: string) => string,
   opts: { canOpenInNewPanel: boolean; targetIsMarkdown: boolean },
@@ -1046,7 +1017,7 @@ function getFileMenuItems(
   ];
 }
 
-function getFolderMenuItems(actions: FileActions, t: (key: string) => string): ContextMenuItem[] {
+export function getFolderMenuItems(actions: FileActions, t: (key: string) => string): ContextMenuItem[] {
   return [
     { label: t("sidebar.contextMenu.newFile"), icon: MENU_ICONS.newFile, onClick: actions.onNewFile },
     { label: t("sidebar.contextMenu.newCanvas"), icon: MENU_ICONS.newCanvas, onClick: actions.onNewWhiteboard },
@@ -1097,7 +1068,7 @@ function showDevAlert() {
   alert(i18n.t("sidebar.alert.inDevelopment"));
 }
 
-function showToast(message: string) {
+export function showToast(message: string) {
   const existing = document.querySelector(".sidebar-toast");
   if (existing) existing.remove();
   const toast = document.createElement("div");
@@ -1282,12 +1253,14 @@ function TreeNodeComp({
   onToggleExpand,
   onMoveTo,
   showFileIcons,
+  onSelectFolder,
 }: {
   node: TreeNode;
   depth: number;
   activePath: string | null;
   pendingActivePath: string | null;
   onSelect: (path: string) => void;
+  onSelectFolder?: (path: string) => void;
   onRefresh: () => void;
   onReload: (expandPath?: string) => void;
   rootPath: string;
@@ -1370,7 +1343,9 @@ function TreeNodeComp({
     node.expanded = !node.expanded;
     onToggleExpand(node.path, node.expanded);
     onRefresh();
-  }, [node, onSelect, onRefresh, onMultiSelect, lastClickedPathRef, onToggleExpand]);
+    // 画廊视图：点击文件夹同时在编辑区展示该文件夹（设置关闭时回调为空）
+    onSelectFolder?.(node.path);
+  }, [node, onSelect, onSelectFolder, onRefresh, onMultiSelect, lastClickedPathRef, onToggleExpand]);
 
   // ── Actions ──
 
@@ -1581,6 +1556,7 @@ function TreeNodeComp({
               activePath={activePath}
               pendingActivePath={pendingActivePath}
               onSelect={onSelect}
+              onSelectFolder={onSelectFolder}
               onRefresh={onRefresh}
               onReload={onReload}
               rootPath={rootPath}
@@ -1635,6 +1611,7 @@ function FileTree({
   rootPath,
   activePath,
   onSelect,
+  onSelectFolder,
   refreshKey,
   onNewWindow,
   onOpenInNewPanel,
@@ -1647,6 +1624,7 @@ function FileTree({
   rootPath: string;
   activePath: string | null;
   onSelect: (path: string) => void;
+  onSelectFolder?: (path: string) => void;
   refreshKey: number;
   onNewWindow: (filePath: string) => void;
   onOpenInNewPanel: (filePath: string) => void;
@@ -1748,6 +1726,32 @@ function FileTree({
   // 记录展开的目录，reload 后恢复
   const rootNodesRef = useRef<TreeNode[]>([]);
   rootNodesRef.current = rootNodes;
+
+  // 跨组件排序同步：画廊视图 / 另一侧栏修改排序设置时，本树跟随重排
+  useEffect(() => {
+    const onSortChanged = (e: Event) => {
+      const settings = (e as CustomEvent<FileSortSettings>).detail;
+      if (!settings) return;
+      if (
+        settings.sortBy === currentSortSettings.sortBy &&
+        settings.sortOrder === currentSortSettings.sortOrder
+      ) return;
+      currentSortSettings = settings;
+      setSortSettings(settings);
+      const resort = (nodes: TreeNode[]) => {
+        for (const n of nodes) {
+          if (n.children) {
+            resort(n.children);
+            n.children = sortTreeNodes(n.children, settings);
+          }
+        }
+      };
+      resort(rootNodesRef.current);
+      setRootNodes(sortTreeNodes(rootNodesRef.current, settings));
+    };
+    window.addEventListener(FILE_SORT_CHANGED_EVENT, onSortChanged);
+    return () => window.removeEventListener(FILE_SORT_CHANGED_EVENT, onSortChanged);
+  }, []);
 
   const collectExpanded = useCallback((nodes: TreeNode[]) => {
     const paths = new Set<string>();
@@ -2934,6 +2938,7 @@ function FileTree({
               pendingActivePathRef.current = path;
               onSelect(path);
             }}
+            onSelectFolder={onSelectFolder}
             onRefresh={handleRefresh}
             onReload={handleReload}
             rootPath={rootPath}
@@ -3556,6 +3561,8 @@ export default function Sidebar({
   /** 打开"设置"（主窗口内的模态弹框） */
   onOpenSettings,
   showFileIcons = true,
+  onSelectFolder,
+  activeFolderPath,
 }: SidebarProps) {
   bootStart("sidebar_component_render");
   bootStamp("sidebar_component_entered");
@@ -3985,8 +3992,9 @@ export default function Sidebar({
                 <FileTree
                   key={activeVault.path}
                   rootPath={activeVault.path}
-                  activePath={currentFilePath}
+                  activePath={activeFolderPath ?? currentFilePath}
                   onSelect={handleSelectFile}
+                  onSelectFolder={onSelectFolder}
                   refreshKey={refreshKey}
                   onNewWindow={onNewWindow}
                   onOpenInNewPanel={onOpenInNewPanel}

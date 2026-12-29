@@ -60,6 +60,8 @@
       "expandOutlineOnOpenDesc": "开启后，双击 .md 文件用本应用打开时，侧栏自动展开并切换到大纲视图。关闭后保持折叠侧栏的原行为。",
       "showFileIcons": "显示文件图标",
       "showFileIconsDesc": "在文件树中显示文件类型图标（文件夹、Markdown、画布、图片、视频、音频等）。",
+      "folderGallery": "文件夹画廊视图",
+      "folderGalleryDesc": "点击文件树中的文件夹时，在编辑区显示子文件夹与文档的画廊视图。关闭后保持原有的仅展开/折叠行为。",
       "language": "语言",
       "languageDesc": "界面显示语言。",
       "analytics": "陪你走得更远 🌿",
@@ -915,7 +917,8 @@
       "copyRelativePath": "复制相对路径",
       "copyAbsolutePath": "复制绝对路径",
       "openLocation": "打开文件位置",
-      "openInTerminal": "在终端打开"
+      "openInTerminal": "在终端打开",
+      "more": "更多操作"
     },
     "search": {
       "placeholder": "搜索文件内容，支持 #标签 关键字",
@@ -1046,6 +1049,18 @@
       "graphHint": "相连的标签出现在同一篇文档中，点击节点可全局筛选",
       "searchTag": "在搜索框中填入 {{tag}} 进行全局筛选"
     }
+  },
+  "folderView": {
+    "subfolders": "{{count}} 个子文件夹",
+    "documents": "{{count}} 个文件",
+    "items": "{{count}} 项",
+    "empty": "此文件夹为空",
+    "emptyHint": "在左侧文件树右键可新建笔记或文件夹",
+    "gone": "文件夹已被移除或重命名",
+    "backToParent": "返回上级",
+    "close": "关闭画廊视图",
+    "loadMore": "加载更多",
+    "sortTooltip": "排序方式（与文件树同步）"
   },
   "editor": {
     "contextMenu": {

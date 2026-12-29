@@ -139,6 +139,8 @@ interface GeneralSettings {
   sidebarTabPlacement: SidebarTabPlacement;
   /** 文件树是否显示文件类型图标 */
   showFileIcons: boolean;
+  /** 点击文件夹时是否在编辑区显示画廊视图 */
+  folderGallery: boolean;
 }
 
 interface ShortcutItem {
@@ -177,6 +179,7 @@ export const DEFAULT_GENERAL: GeneralSettings = {
     tags: "right",
   },
   showFileIcons: true,
+  folderGallery: true,
 };
 
 interface MindmapSettings {
@@ -658,6 +661,23 @@ function GeneralSettingsContent({
               type="checkbox"
               checked={settings.showFileIcons}
               onChange={(e) => onChange({ ...settings, showFileIcons: e.target.checked })}
+            />
+            <span className="settings-switch-slider" />
+          </label>
+        </div>
+      </div>
+
+      <div className="canvas-settings-card">
+        <div className="canvas-settings-row">
+          <div className="canvas-settings-row-label">
+            <span className="canvas-settings-row-title">{t("settings.appearance.folderGallery")}</span>
+            <span className="canvas-settings-row-desc">{t("settings.appearance.folderGalleryDesc")}</span>
+          </div>
+          <label className="settings-switch">
+            <input
+              type="checkbox"
+              checked={settings.folderGallery}
+              onChange={(e) => onChange({ ...settings, folderGallery: e.target.checked })}
             />
             <span className="settings-switch-slider" />
           </label>
@@ -3131,6 +3151,10 @@ export default function Settings({ onClose }: { onClose?: () => void }) {
           typeof parsed.showFileIcons === "boolean"
             ? parsed.showFileIcons
             : DEFAULT_GENERAL.showFileIcons,
+        folderGallery:
+          typeof parsed.folderGallery === "boolean"
+            ? parsed.folderGallery
+            : DEFAULT_GENERAL.folderGallery,
       };
     } catch {
       return DEFAULT_GENERAL;

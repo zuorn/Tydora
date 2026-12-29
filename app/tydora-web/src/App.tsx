@@ -3,7 +3,7 @@ import { bootStart, bootEnd, bootStamp, bootSummary } from "./boot-timing";
 bootStamp("App_module_imported");
 import { useTranslation } from "react-i18next";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { readTextFile, writeTextFile, rename, exists } from "@tauri-apps/plugin-fs";
+import { readTextFile, writeTextFile, rename, exists, stat } from "@tauri-apps/plugin-fs";
 import { save, open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import type { EditorHandle, EditorMode } from "./Editor/types";
@@ -55,6 +55,7 @@ import { setWelcomeVaultDir } from "./services/welcomeVault";
 
 // 关系图谱 / 白板仅在打开时渲染，按需加载（避免 d3、@xyflow 进入首屏 bundle）
 const GraphView = lazy(() => import("./graph").then((m) => ({ default: m.GraphView })));
+const FolderView = lazy(() => import("./FolderView/FolderView"));
 const EmbeddedCanvasView = lazy(async () => {
   const [{ ReactFlowProvider }, { default: CanvasView }] = await Promise.all([
     import("@xyflow/react"),
@@ -181,9 +182,11 @@ interface FileBuffer {
 }
 interface Pane {
   id: string;
-  kind: "editor" | "terminal";
+  kind: "editor" | "terminal" | "folder";
   bufferId?: string;
   terminalId?: string;
+  /** kind === "folder" 时展示的文件夹路径（画廊视图） */
+  folderPath?: string;
   mode: EditorMode;
 }
 // SplitNode / PaneLeaf / SplitGroup 类型已提取到 src/vim/panes/types.ts
@@ -442,9 +445,14 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
   const activePane = panes.find((p) => p.id === activePaneId) ?? panes[0] ?? ({ id: initialPaneId, kind: "editor", bufferId: "", mode: editorSettings.defaultMode } as Pane);
   // 当前激活窗格是否为终端（用于隐藏/禁用编辑器专属 UI、放宽分屏守卫等）
   const isActiveTerminal = activePane.kind === "terminal";
+  // 当前激活窗格是否为文件夹画廊（同理：隐藏编辑器专属 UI；画廊是面板级内容，可与编辑器分屏共存）
+  const isActiveFolder = activePane.kind === "folder";
+  const activeFolder = isActiveFolder ? activePane.folderPath ?? null : null;
   // 布局中是否存在终端窗格：存在时强制走分屏树渲染分支，
   // 避免“仅有终端、无 md 缓冲”时落入欢迎页或 CodeMirrorEditor 兜底。
   const layoutHasTerminal = panes.some((p) => p.kind === "terminal");
+  // 同理：存在画廊窗格时也强制走分屏树（否则空缓冲时会落入欢迎页）
+  const layoutHasFolder = panes.some((p) => p.kind === "folder");
   const activeBuffer = buffers.find((b) => b.id === activePane.bufferId) ?? buffers[0] ?? ({ id: "", fileName: null, content: "", savedContent: "", modified: false } as FileBuffer);
   const content = activeBuffer.content;
   const fileName = activeBuffer.fileName;
@@ -507,6 +515,8 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
   const [expandOutlineOnOpen, setExpandOutlineOnOpen] = useState(() => s.expandOutlineOnOpen ?? true);
   // 文件树是否显示文件类型图标（通用设置，默认开启）
   const [showFileIcons, setShowFileIcons] = useState(() => s.showFileIcons ?? true);
+  // 点击文件夹时是否显示画廊视图（通用设置，默认开启）
+  const [folderGalleryEnabled, setFolderGalleryEnabled] = useState(() => s.folderGallery ?? true);
   // 传递给 Sidebar 的"切到大纲"触发器（每次自增促使 Sidebar 切 tab）
   const [outlineTrigger, setOutlineTrigger] = useState(0);
   // Ctrl+滚轮调整字号时的右上角提示（停止滚动 1.5s 后自动消失）
@@ -521,7 +531,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
     enabled: vimEnabled,
     triggerKey: vimLeaderKey,
     timeout: vimMenuTimeout,
-    active: vimMode !== "insert" && (isActiveTerminal || !isCurrentFileMarkdown || !fileName),
+    active: vimMode !== "insert" && (isActiveTerminal || isActiveFolder || !isCurrentFileMarkdown || !fileName),
     dispatchAction: appLeaderDispatch,
   });
   const codeMirrorRef = useRef<CodeMirrorEditorHandle>(null);
@@ -613,6 +623,9 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
         }
         if (typeof settings.showFileIcons === 'boolean') {
           setShowFileIcons(settings.showFileIcons);
+        }
+        if (typeof settings.folderGallery === 'boolean') {
+          setFolderGalleryEnabled(settings.folderGallery);
         }
         document.documentElement.dataset.codeBlockToolbar =
           settings.codeBlockToolbarStyle === "classic" ? "classic" : "minimal";
@@ -970,6 +983,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
 
   // 白板文件路径（在主区域显示白板时设置）
   const [canvasFilePath, setCanvasFilePath] = useState<string | null>(null);
+
 
   // 统计：进入白板视图（主窗口内嵌模式；仅 null → 有值 的转换，切换画布文件不重复上报）
   const prevCanvasPathRef = useRef<string | null>(null);
@@ -2031,7 +2045,25 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
     });
   }, []);
 
-  const openFile = useCallback(async (path: string, line?: number, query?: string) => {
+  // 打开文件夹画廊：画廊是面板级内容（kind: "folder"），落在激活窗格；
+  // 激活窗格是终端时在其旁新建画廊窗格。保留原 bufferId（未保存编辑不丢，
+  // 关闭画廊即恢复原文件）；与图谱 / 预览 / 白板覆盖态互斥。
+  const openFolder = useCallback((path: string) => {
+    setGraphViewOpen(false);
+    setPreviewFilePath(null);
+    setCanvasFilePath(null);
+    const active = panesRef.current.find((p) => p.id === activePaneIdRef.current) ?? panesRef.current[0];
+    if (active.kind === "terminal") {
+      const newPane: Pane = { id: pid(), kind: "folder", folderPath: path, mode: active.mode };
+      spawnPaneBeside(active.id, newPane, "lr");
+      setActivePaneId(newPane.id);
+    } else {
+      setPanes((ps) => ps.map((p) => (p.id === active.id ? { ...p, kind: "folder", folderPath: path } : p)));
+    }
+    pushToHistory(path);
+  }, [pushToHistory]);
+
+  const openFile = useCallback(async (path: string, line?: number, query?: string, paneIdOverride?: string) => {
     const myGeneration = openFileGenerationRef.current;
     try {
       setPreviewFilePath(null); // 关闭预览模式
@@ -2042,7 +2074,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
       track(ANALYTICS_EVENTS.FILE_OPEN);
       trackPageview("/file");
 
-      const activePaneObj = panesRef.current.find((p) => p.id === activePaneIdRef.current) ?? panesRef.current[0];
+      const activePaneObj = panesRef.current.find((p) => p.id === (paneIdOverride ?? activePaneIdRef.current)) ?? panesRef.current[0];
       // 终端激活时，文件应落到编辑器窗格：优先复用已有编辑器窗格，否则在终端旁新建一个
       let targetPaneId = activePaneObj.id;
       let targetBufferId: string | undefined = activePaneObj.bufferId;
@@ -2063,6 +2095,10 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
           }, 60);
         }
       }
+      // 画廊窗格打开文件：该窗格转回编辑器（bufferId 保留，内容随后写入）
+      if (activePaneObj.kind === "folder") {
+        setPanes((ps) => ps.map((p) => (p.id === targetPaneId ? { ...p, kind: "editor", folderPath: undefined } : p)));
+      }
       // 检查目标编辑器窗格的 buffer 是否被多个窗格共享（分屏同步状态）
       const activeBufferHolders = panesRef.current.filter((p) => p.bufferId === targetBufferId).length;
       const isSharedBuffer = activeBufferHolders > 1;
@@ -2081,7 +2117,14 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
           setPanes((ps) => ps.map((p) => (p.id === targetPaneId ? { ...p, bufferId: newBuf.id } : p)));
         } else {
           // 非共享缓冲：直接更新目标缓冲内容
-          if (targetBufferId) updateBuffer(targetBufferId, { content: text, fileName: path, savedContent: text, modified: false });
+          if (targetBufferId) {
+            updateBuffer(targetBufferId, { content: text, fileName: path, savedContent: text, modified: false });
+          } else {
+            // 目标窗格无缓冲（如终端旁新建的画廊窗格）：新建缓冲并挂到该窗格
+            const newBuf: FileBuffer = { id: bid(), fileName: path, content: text, savedContent: text, modified: false };
+            setBuffers((bs) => [...bs, newBuf]);
+            setPanes((ps) => ps.map((p) => (p.id === targetPaneId ? { ...p, bufferId: newBuf.id } : p)));
+          }
         }
         setSaveStatus("idle");
       }
@@ -2142,21 +2185,35 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
   openFileRef.current = openFile;
 
   const openFileByType = useCallback((path: string) => {
-    const name = path.split(/[/\\]/).pop() || path;
-    if (name.endsWith('.canvas')) {
-      setCanvasFilePath(path);
-      setFileName(path);
-      setPreviewFilePath(null);
-      setModified(false);
-      setContent("");
-    } else if (!isEditableFile(name)) {
-      setFileName(path);
-      setPreviewFilePath(path);
-      setCanvasFilePath(null);
-    } else {
-      openFile(path);
-    }
-  }, [openFile]);
+    void (async () => {
+      // 目录判定用 stat 而非扩展名启发式（目录名可能含 "."）：
+      // 历史前进/后退、会话恢复统一经此路由，文件夹进画廊视图。
+      try {
+        const info = await stat(path);
+        if (info.isDirectory) {
+          openFolder(path);
+          isNavigatingHistoryRef.current = false;
+          return;
+        }
+      } catch {
+        /* 路径不存在：落到原有分支按原行为处理 */
+      }
+      const name = path.split(/[/\\]/).pop() || path;
+      if (name.endsWith('.canvas')) {
+        setCanvasFilePath(path);
+        setFileName(path);
+        setPreviewFilePath(null);
+        setModified(false);
+        setContent("");
+      } else if (!isEditableFile(name)) {
+        setFileName(path);
+        setPreviewFilePath(path);
+        setCanvasFilePath(null);
+      } else {
+        openFile(path);
+      }
+    })();
+  }, [openFile, openFolder]);
 
   // ── 记住当前文档：主窗口每次显示一个文档就把路径写入 localStorage，
   // 关闭后再次打开时据此恢复。编辑子窗口的文件由 URL 参数指定，不参与记录，
@@ -2567,14 +2624,17 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
   // - 否则（活动窗格是该文件唯一持有者）在激活窗格位置以“左右分屏”新插入一个 group 显示新文件（原文件留在活动窗格）。
   // 新文件若已在某缓冲中打开则复用（同步），否则读取后新建缓冲。
   const handleOpenInNewPanel = useCallback(async (path: string) => {
-    // 活动窗格必须已是打开的 Markdown 文件
-    if (!fileName || !isCurrentFileMarkdown || canvasFilePath || previewFilePath) return;
+    const currentPanes = panesRef.current;
+    const activeId = activePaneIdRef.current;
+    const active = currentPanes.find((p) => p.id === activeId) ?? currentPanes[0];
+    // 画廊窗格激活时允许"在新面板打开"：画廊留在原窗格，md 落到新窗格；
+    // 其余情况要求活动窗格已是打开的 Markdown 文件
+    const activeIsFolder = active.kind === "folder";
+    if (canvasFilePath || previewFilePath) return;
+    if (!activeIsFolder && (!fileName || !isCurrentFileMarkdown)) return;
     const name = path.split(/[/\\]/).pop() || path;
     if (!isMarkdownFile(name)) return; // 仅支持 Markdown 在新面板打开
     try {
-      const currentPanes = panesRef.current;
-      const activeId = activePaneIdRef.current;
-      const active = currentPanes.find((p) => p.id === activeId) ?? currentPanes[0];
       // 准备目标缓冲：复用已打开的同名文件缓冲（同步），否则读取文件新建缓冲
       const existing = buffersRef.current.find((b) => b.fileName === path);
       let bufferId: string;
@@ -2586,8 +2646,9 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
         setBuffers((bs) => [...bs, newBuf]);
         bufferId = newBuf.id;
       }
-      // 活动窗格是否与另一窗格共享同一缓冲（即存在同步副本）
-      const hasSyncedSibling = currentPanes.some((p) => p.id !== active.id && p.bufferId === active.bufferId);
+      // 活动窗格是否与另一窗格共享同一缓冲（即存在同步副本）；
+      // 画廊窗格强制走分屏分支（保留画廊，不做"切换活动窗格"优化）
+      const hasSyncedSibling = !activeIsFolder && currentPanes.some((p) => p.id !== active.id && p.bufferId === active.bufferId);
       let focusPaneId: string;
       if (hasSyncedSibling) {
         // 有同步副本：把活动窗格切换为新文件，原文件保留在兄弟窗格（不新增窗格）
@@ -2833,6 +2894,40 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
   // 每个窗格从其 bufferId 取内容与文件路径；onChange 路由到该窗格的缓冲；
   // 仅激活窗格的字数回调会更新全局 wordCount。ref 按窗格 id 注册到 paneHandlesRef。
   const renderPane = (pane: Pane) => {
+    // 文件夹画廊面板：面板级内容，可与编辑器/终端分屏共存
+    if (pane.kind === "folder" && pane.folderPath) {
+      const folderPath = pane.folderPath;
+      return (
+        <div
+          style={{ width: "100%", height: "100%" }}
+          onMouseDown={() => setActivePaneId(pane.id)}
+        >
+          <Suspense fallback={<div className="editor-panel" />}>
+            <FolderView
+              dirPath={folderPath}
+              vaultPath={activeVaultIndex >= 0 ? vaults[activeVaultIndex]?.path ?? null : null}
+              onOpenFile={(p) => {
+                setActivePaneId(pane.id);
+                void openFile(p, undefined, undefined, pane.id);
+              }}
+              onOpenFolder={(p) => {
+                setPanes((ps) => ps.map((x) => (x.id === pane.id ? { ...x, folderPath: p } : x)));
+                pushToHistory(p);
+              }}
+              onClose={() => {
+                setPanes((ps) => ps.map((x) => (x.id === pane.id ? { ...x, kind: "editor", folderPath: undefined } : x)));
+                setActivePaneId(pane.id);
+              }}
+              onNewWindow={handleNewWindow}
+              onBookmark={handleShowBookmarkDialog}
+              onOpenInNewPanel={handleOpenInNewPanel}
+              canOpenInNewPanel={!canvasFilePath && !previewFilePath && !graphViewOpen}
+              onTreeRefresh={() => setTreeRefreshKey((k) => k + 1)}
+            />
+          </Suspense>
+        </div>
+      );
+    }
     // 终端面板：直接渲染 TerminalView，分屏/关闭由父级回调处理
     if (pane.kind === "terminal" && pane.terminalId) {
       return (
@@ -4020,7 +4115,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
           onRemoveVault={handleRemoveVault}
           onNewWindow={handleNewWindow}
           onOpenInNewPanel={handleOpenInNewPanel}
-          canOpenInNewPanel={!!fileName && isCurrentFileMarkdown && !canvasFilePath && !previewFilePath && !graphViewOpen}
+          canOpenInNewPanel={(isActiveFolder || (!!fileName && isCurrentFileMarkdown)) && !canvasFilePath && !previewFilePath && !graphViewOpen}
           onOpenNewVault={handleOpenNewVault}
           onSelectVault={setActiveVaultIndex}
           collapsed={!sidebarOpen}
@@ -4033,6 +4128,8 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
           side="left"
           tabs={leftTabs}
           showFileIcons={showFileIcons}
+          onSelectFolder={folderGalleryEnabled ? openFolder : undefined}
+          activeFolderPath={activeFolder}
           onMoveTabToSide={moveSidebarTab}
           onOpenGlobalGraph={() => setGraphViewOpen((prev) => !prev)}
           graphViewOpen={graphViewOpen}
@@ -4615,7 +4712,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
                   <EmbeddedCanvasView />
                 </Suspense>
               </div>
-            ) : !fileName && !content.trim() && !layoutHasTerminal &&
+            ) : !fileName && !content.trim() && !layoutHasTerminal && !layoutHasFolder &&
                 // initialFilePath / hasExternalFile 明确有文件 → 不显示欢迎
                 // hasPendingFileResult === null：快查未返回 → 保持纯白（不闪现欢迎，避免"先欢迎再编辑器"）
                 // hasPendingFileResult === true：有文件待处理 → 保持纯白
@@ -4643,7 +4740,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
                   </div>
                 </div>
               </div>
-            ) : isCurrentFileMarkdown || layoutHasTerminal ? (
+            ) : isCurrentFileMarkdown || layoutHasTerminal || layoutHasFolder ? (
               // 递归渲染布局树：根若为 leaf 就是单窗格，否则为（嵌套）分屏组。
               (() => {
                 const totalPanes = collectPaneIds(splitLayout).length;
@@ -4722,7 +4819,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
             )}
           </div>
 
-          {xhsPreviewOpen && isCurrentFileMarkdown && panes.length === 1 && !canvasFilePath && !graphViewOpen && !previewFilePath && (
+          {xhsPreviewOpen && isCurrentFileMarkdown && panes.length === 1 && !canvasFilePath && !graphViewOpen && !previewFilePath && !isActiveFolder && (
             <XhsPreviewPanel
               title={title.replace(/\.[^.]+$/, "")}
               content={content}
@@ -4737,7 +4834,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
           </div>
 
           {/* 底部浮动控件：左下角（Vim 状态徽标 + 模式切换按钮） */}
-          {(vimEnabled || (!canvasFilePath && !graphViewOpen && isCurrentFileMarkdown)) && (
+          {(vimEnabled || (!canvasFilePath && !graphViewOpen && !isActiveFolder && isCurrentFileMarkdown)) && (
             <div className="editor-bottom-controls editor-bottom-left">
               {/* Vim 模式徽标：始终在模式切换按钮的左边；若没有模式按钮则直接在最左边 */}
               {vimEnabled && (() => {
@@ -4758,7 +4855,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
                   </span>
                 );
               })()}
-              {!canvasFilePath && !graphViewOpen && isCurrentFileMarkdown && (
+              {!canvasFilePath && !graphViewOpen && !isActiveFolder && isCurrentFileMarkdown && (
                 <button
                   className="editor-mode-toggle source-mode-toggle"
                   onClick={cycleMode}
@@ -4769,7 +4866,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
               )}
             </div>
           )}
-          {!canvasFilePath && !graphViewOpen && (
+          {!canvasFilePath && !graphViewOpen && !isActiveFolder && (
           <div className="editor-bottom-controls editor-bottom-right">
             <button
               className={`typewriter-indicator ${typewriterMode ? 'active' : ''}`}
@@ -4813,7 +4910,7 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
             onRemoveVault={handleRemoveVault}
             onNewWindow={handleNewWindow}
             onOpenInNewPanel={handleOpenInNewPanel}
-            canOpenInNewPanel={!!fileName && isCurrentFileMarkdown && !canvasFilePath && !previewFilePath && !graphViewOpen}
+            canOpenInNewPanel={(isActiveFolder || (!!fileName && isCurrentFileMarkdown)) && !canvasFilePath && !previewFilePath && !graphViewOpen}
             onOpenNewVault={handleOpenNewVault}
             onSelectVault={setActiveVaultIndex}
             collapsed={!rightSidebarOpen}
@@ -4826,6 +4923,8 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
             side="right"
             tabs={rightTabs}
             showFileIcons={showFileIcons}
+            onSelectFolder={folderGalleryEnabled ? openFolder : undefined}
+            activeFolderPath={activeFolder}
             onMoveTabToSide={moveSidebarTab}
             onOpenGlobalGraph={() => setGraphViewOpen((prev) => !prev)}
             graphViewOpen={graphViewOpen}

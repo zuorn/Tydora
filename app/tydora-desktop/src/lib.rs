@@ -47,7 +47,7 @@ fn finish_macos_window(window: &tauri::WebviewWindow) {
 use commands::watcher_commands::{watch_vault, unwatch_vault, WatcherState};
 use commands::remote_image::{fetch_remote_image, HttpClientState};
 use commands::proxy::{start_proxy_server, fetch_page_title};
-use commands::file_commands::list_dir_with_meta;
+use commands::file_commands::{list_dir_with_meta, get_folder_gallery};
 use commands::terminal_commands::{
     spawn_terminal, write_terminal, resize_terminal, kill_terminal, TerminalManager,
 };
@@ -2238,6 +2238,7 @@ pub fn run() {
             append_export_file,
             notify_main_closing,
             list_dir_with_meta,
+            get_folder_gallery,
             spawn_terminal,
             write_terminal,
             resize_terminal,
@@ -2292,6 +2293,11 @@ pub fn run() {
                         let _ = window.set_decorations(true);
                         let _ = window.set_title_bar_style(tauri::TitleBarStyle::Overlay);
                     }
+                    // Windows：setup 已在主线程，直接同步收尾（子类化 WM_NCCALCSIZE），
+                    // 保证 show() 的第一帧客户区就铺满窗口，不会闪出顶部缩进黑线。
+                    #[cfg(target_os = "windows")]
+                    windows_chrome::finish_windows_window_sync(&window);
+                    #[cfg(not(target_os = "windows"))]
                     finish_macos_window(&window);
                     let _ = window.show();
                 }

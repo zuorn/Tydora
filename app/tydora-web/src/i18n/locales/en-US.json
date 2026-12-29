@@ -60,6 +60,8 @@
       "expandOutlineOnOpenDesc": "When enabled, opening a .md file via OS file association expands the sidebar and switches to the Outline view. When disabled, the sidebar stays collapsed.",
       "showFileIcons": "Show File Icons",
       "showFileIconsDesc": "Show file type icons in the file tree (folders, Markdown, canvas, images, videos, audio, etc.).",
+      "folderGallery": "Folder gallery view",
+      "folderGalleryDesc": "When clicking a folder in the file tree, show a gallery of its subfolders and documents in the editor area. Turn off to keep the original expand/collapse-only behavior.",
       "language": "Language",
       "languageDesc": "Interface display language.",
       "analytics": "Together, we'll go the distance 🌿",
@@ -915,7 +917,8 @@
       "copyRelativePath": "Copy Relative Path",
       "copyAbsolutePath": "Copy Absolute Path",
       "openLocation": "Open File Location",
-      "openInTerminal": "Open in Terminal"
+      "openInTerminal": "Open in Terminal",
+      "more": "More actions"
     },
     "search": {
       "placeholder": "Search files, or #tag keyword",
@@ -1046,6 +1049,18 @@
       "graphHint": "Connected tags co-occur in the same note; click a node to filter",
       "searchTag": "Fill search box with {{tag}} to filter globally"
     }
+  },
+  "folderView": {
+    "subfolders": "{{count}} subfolders",
+    "documents": "{{count}} files",
+    "items": "{{count}} items",
+    "empty": "This folder is empty",
+    "emptyHint": "Right-click in the file tree to create a note or folder",
+    "gone": "This folder was removed or renamed",
+    "backToParent": "Back to parent",
+    "close": "Close gallery view",
+    "loadMore": "Load more",
+    "sortTooltip": "Sort order (synced with the file tree)"
   },
   "editor": {
     "contextMenu": {

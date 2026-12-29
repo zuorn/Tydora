@@ -27,7 +27,7 @@
           "y": 11
         },
         "transparent": true,
-        "shadow": false,
+        "shadow": true,
         "visible": false,
         "backgroundColor": "#00000000"
       }

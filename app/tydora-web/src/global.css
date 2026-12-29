@@ -45,6 +45,9 @@ html.platform-windows #root,
 html.platform-linux #root {
   overflow: visible;
   clip-path: inset(0 round 12px);
+  /* 窗口边线：DWM 原生边线被 windows_chrome 隐藏（消四角毛刺），改由 CSS 画
+     1px 主题边线，随 clip-path 同半径圆角；投影由 tauri.conf.json shadow:true 提供。 */
+  border: 1px solid var(--border);
 }
 
 /* macOS：不用 overflow 裁剪（会幽灵选区）；用 clip-path 做视觉圆角。
@@ -60,6 +63,7 @@ html.platform-macos #root {
 html[data-maximized] #root {
   border-radius: 0;
   clip-path: none;
+  border: none;
 }
 
 /* macOS 原生红绿灯占位（与 trafficLightPosition y=11、约 36px 顶栏对齐） */

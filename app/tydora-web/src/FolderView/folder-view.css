@@ -1,0 +1,735 @@
+/* ── 文件夹画廊视图（FolderView） ───────────────────────────────────
+   卡片视觉对齐 quiet-md：5:6 竖版纸张、标题卡内顶、底部渐隐叠时间、
+   暗色顶光渐变纸面 + 捕光发丝边 + 软阴影；文件夹为玻璃夹纸。
+   明暗两套质感走 [data-appearance]，其余颜色走主题变量。 */
+
+.folder-view {
+  height: 100%;
+  overflow-y: auto;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  padding-bottom: 24px;
+}
+
+/* ── 头部：面包屑 + 统计 + 排序 + 关闭 ── */
+.folder-view-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border);
+}
+
+.folder-view-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.folder-view-crumb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.folder-view-crumb {
+  background: none;
+  border: none;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.folder-view-crumb:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.folder-view-crumb.current {
+  color: var(--text-primary);
+  font-weight: 600;
+  cursor: default;
+}
+
+.folder-view-crumb-sep {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.folder-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.folder-view-count {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.folder-view-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.folder-view-icon-btn:hover,
+.folder-view-icon-btn.active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ── 排序菜单 ── */
+.folder-view-sort {
+  position: relative;
+}
+
+.folder-view-sort-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 200px;
+  padding: 5px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  z-index: 20;
+}
+
+.folder-view-sort-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 7px 10px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.folder-view-sort-item:hover {
+  background: var(--bg-hover);
+}
+
+.folder-view-sort-item.active {
+  color: var(--accent);
+}
+
+/* ── 网格：列数 / 间距由 JS 按 quiet page_grid 公式计算 ── */
+.folder-view-grid {
+  display: grid;
+  padding: 16px 24px 32px;
+}
+
+.folder-card,
+.note-card {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* ── 文档卡：5:6 纸张，标题卡内顶，底部渐隐叠时间 ── */
+.note-card-face {
+  --card-bottom: var(--bg-secondary);
+  position: relative;
+  aspect-ratio: 5 / 6;
+  border-radius: 18px;
+  overflow: hidden;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-secondary);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 4px 14px rgba(0, 0, 0, 0.07);
+  transition: box-shadow 0.18s ease;
+}
+
+/* 暗色：光从上方来（顶部白 6.2% → 底部白 1.2%），顶边捕光 */
+[data-appearance="dark"] .note-card-face {
+  --card-bottom: color-mix(in srgb, #fff 1.2%, var(--bg-primary));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #fff 6.2%, var(--bg-primary)),
+    color-mix(in srgb, #fff 1.2%, var(--bg-primary))
+  );
+  border-color: color-mix(in srgb, #fff 8%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    0 8px 22px rgba(0, 0, 0, 0.2);
+}
+
+/* hover：3px 软灰环（quiet 的 RING），不是强调色描边 */
+.note-card:hover .note-card-face {
+  box-shadow: 0 0 0 3px var(--bg-hover), 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+[data-appearance="dark"] .note-card:hover .note-card-face {
+  box-shadow:
+    0 0 0 3px var(--bg-hover),
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 8px 26px rgba(0, 0, 0, 0.35);
+}
+
+.note-card-title {
+  flex-shrink: 0;
+  padding: clamp(12px, 7cqw, 22px) clamp(12px, 7cqw, 22px) 8px;
+  font-size: clamp(15px, 7cqw, 17px);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-card-cover {
+  flex: 1;
+  min-height: 0;
+  margin: 0 clamp(8px, 4cqw, 12px) clamp(8px, 4cqw, 12px);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+}
+
+.note-card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.note-card-excerpt {
+  flex: 1;
+  margin: 0;
+  padding: 0 clamp(12px, 7cqw, 22px);
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* ── 微缩渲染文档页：正常文档排版整页等比缩放（0.62）嵌入卡内 ── */
+.note-card-md {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 clamp(12px, 7cqw, 22px);
+}
+
+.note-card-md-page {
+  width: 161.29%;
+  transform: scale(0.62);
+  transform-origin: top left;
+}
+
+.md-mini {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.md-mini > :first-child {
+  margin-top: 0;
+}
+
+.md-mini h1,
+.md-mini h2,
+.md-mini h3,
+.md-mini h4,
+.md-mini h5,
+.md-mini h6 {
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 10px 0 5px;
+}
+
+.md-mini h1 { font-size: 19px; }
+.md-mini h2 { font-size: 16px; }
+.md-mini h3 { font-size: 14px; }
+.md-mini h4,
+.md-mini h5,
+.md-mini h6 { font-size: 12.5px; }
+
+.md-mini p {
+  margin: 0 0 6px;
+}
+
+.md-mini ul,
+.md-mini ol {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+
+.md-mini li {
+  margin: 1px 0;
+}
+
+.md-mini li > ul,
+.md-mini li > ol {
+  margin: 1px 0;
+}
+
+.md-mini blockquote {
+  margin: 0 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
+  color: var(--text-tertiary);
+}
+
+.md-mini pre {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  overflow: hidden;
+}
+
+.md-mini code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 10.5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  padding: 0 3px;
+}
+
+.md-mini pre code {
+  background: none;
+  padding: 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.md-mini table {
+  border-collapse: collapse;
+  margin: 0 0 6px;
+  font-size: 10.5px;
+}
+
+.md-mini th,
+.md-mini td {
+  border: 1px solid color-mix(in srgb, var(--text-primary) 16%, transparent);
+  padding: 2px 6px;
+}
+
+.md-mini th {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.md-mini img {
+  max-width: 100%;
+  border-radius: 5px;
+}
+
+.md-mini hr {
+  border: none;
+  border-top: 1px solid color-mix(in srgb, var(--text-primary) 16%, transparent);
+  margin: 8px 0;
+}
+
+.md-mini a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.md-mini strong {
+  color: var(--text-primary);
+}
+
+.note-card-fileicon {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+
+.note-card-fileicon .tree-file-icon {
+  transform: scale(2.4);
+}
+
+/* 文字/封面页底部渐隐（66% 透明 → 90% 卡底），时间叠左下 */
+.note-card-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--card-bottom) 72%);
+}
+
+.note-card-time {
+  position: absolute;
+  left: clamp(12px, 7cqw, 22px);
+  bottom: clamp(8px, 4cqw, 14px);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+}
+
+/* ── 文件夹卡：玻璃夹纸，tab 含在 5:6 cell 内 ── */
+.folder-card-cell {
+  position: relative;
+  aspect-ratio: 5 / 6;
+}
+
+/* 背板：tab 高 6% cell、宽 40%，圆角 18，中性渐变。
+   背板边框即文件夹的完整轮廓（玻璃内缩 1px，不遮挡右/底边框） */
+.folder-card-plate {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6%;
+  bottom: 0;
+  border-radius: 4px 18px 18px 18px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--text-primary) 11%, var(--bg-primary)),
+    color-mix(in srgb, var(--text-primary) 7%, var(--bg-primary))
+  );
+  border: 1px solid color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
+.folder-card-plate::before {
+  content: "";
+  position: absolute;
+  top: -6.4%;
+  left: -1px;
+  width: 40%;
+  height: 7%;
+  border-radius: 10px 12px 0 0;
+  background: color-mix(in srgb, var(--text-primary) 11%, var(--bg-primary));
+  border: 1px solid color-mix(in srgb, var(--text-primary) 13%, transparent);
+  border-bottom: none;
+}
+
+.folder-card-papers {
+  position: absolute;
+  inset: 0;
+}
+
+.folder-paper {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  top: 10%;
+  height: 72%;
+  border-radius: 10px;
+  padding: 10px 12px;
+  overflow: hidden;
+  background: var(--bg-primary);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.07);
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+[data-appearance="dark"] .folder-paper {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #fff 6.2%, var(--bg-primary)),
+    color-mix(in srgb, #fff 1.2%, var(--bg-primary))
+  );
+  border-color: color-mix(in srgb, #fff 9%, transparent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* 后两张素描纸：扇形错落，hover 依次弹起（后纸更柔跟随） */
+.paper-back-2 {
+  transform: rotate(-5deg) translate(-3%, 1%);
+  transition-delay: 0.09s;
+}
+
+.paper-back-1 {
+  transform: rotate(3.5deg) translate(3%, 0%);
+  transition-delay: 0.05s;
+}
+
+/* 前纸永不倾斜：承载首个子笔记的真实微缩预览 */
+.paper-front {
+  left: 14%;
+  right: 14%;
+  top: 12%;
+  height: 70%;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.folder-card:hover .paper-back-2 {
+  transform: rotate(-8deg) translate(-6%, -8%);
+}
+
+.folder-card:hover .paper-back-1 {
+  transform: rotate(6deg) translate(5%, -11%);
+}
+
+.folder-card:hover .paper-front {
+  transform: translateY(-13%);
+}
+
+.paper-line {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  margin-top: 8px;
+}
+
+.paper-line.short {
+  width: 60%;
+}
+
+.paper-front-title {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 6px;
+}
+
+.paper-front-excerpt {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+}
+
+/* 照片打印：4px 白边 + 圆角 7（quiet 的 photo print） */
+.folder-paper.paper-front:has(.paper-photo) {
+  padding: 4px;
+}
+
+.paper-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 7px;
+  display: block;
+}
+
+/* 玻璃前脸：顶边左 49% / 右 54% 阶梯斜切（step 44% 宽），
+   磨砂向下澄清到名称所在的素地面。
+   内缩 1px：不遮挡背板边框，右/底轮廓由背板完整呈现 */
+.folder-card-glass {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 49%;
+  bottom: 1px;
+  border-radius: 0 0 17px 17px;
+  clip-path: polygon(0 0, 44% 0, 44% 9.8%, 100% 9.8%, 100% 100%, 0 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-surface) 55%, transparent),
+    color-mix(in srgb, var(--bg-surface) 94%, transparent) 72%
+  );
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+[data-appearance="dark"] .folder-card-glass {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-surface) 45%, transparent),
+    color-mix(in srgb, var(--bg-primary) 96%, transparent) 72%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.folder-card:hover .folder-card-glass {
+  /* 底边锚定、顶边下沉：模拟 quiet 的"前脸后仰"，且不遮挡背板底边框 */
+  transform: scaleY(0.97);
+  transform-origin: bottom;
+}
+
+/* 名称 + 计数压在玻璃内侧左下（quiet：left 16 / right 14 / bottom 14） */
+.folder-card-label {
+  position: absolute;
+  left: 16px;
+  right: 14px;
+  bottom: 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.folder-card-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-card-count {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+/* ── 空态 / 错误态 / 加载 ── */
+.folder-view-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.folder-view-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 60px 20px;
+  color: var(--text-tertiary);
+}
+
+.folder-view-empty {
+  width: 100%;
+}
+
+.folder-view-state-text {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.folder-view-state-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.folder-view-state-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.folder-view-btn {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.folder-view-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.folder-view-skeleton {
+  display: flex;
+  flex-direction: column;
+}
+
+.skeleton-visual {
+  aspect-ratio: 5 / 6;
+  border-radius: 18px;
+  background: var(--bg-secondary);
+  animation: folder-view-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes folder-view-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.folder-view-sentinel {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 24px;
+}
+
+/* ── 文件夹卡 hover 快捷动作：+ 新建文档 / ⋮ 菜单（玻璃内右下） ── */
+.folder-card-actions {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.folder-card:hover .folder-card-actions,
+.folder-card:focus-within .folder-card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* hover 时给名称让出动作区，避免文字压到图标下 */
+.folder-card-label {
+  transition: right 0.12s ease;
+}
+
+.folder-card:hover .folder-card-label,
+.folder-card:focus-within .folder-card-label {
+  right: 66px;
+}
+
+.folder-card-action {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--text-secondary);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.folder-card-action:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

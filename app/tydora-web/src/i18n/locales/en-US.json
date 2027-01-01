@@ -436,7 +436,9 @@
       "expandLevel": "Level {{level}}",
       "exportAsImage": "Export as Image",
       "copyAsImage": "Copy Image",
-      "copyAsImageSuccess": "Copied"
+      "copyAsImageSuccess": "Copied",
+      "copyAsImageSuccessToast": "Image copied to clipboard",
+      "copyAsImageFailed": "Failed to copy image"
     },
     "graph": {
       "openInNewWindow": "Open in New Window",

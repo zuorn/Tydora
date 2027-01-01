@@ -2,6 +2,78 @@
 import { readFile } from "@tauri-apps/plugin-fs";
 import { invoke } from "@tauri-apps/api/core";
 import appIconUrl from "../assets/icon.png?inline";
+import { DEFAULT_CODE_FONT_STACK, DEFAULT_EDITOR_FONT_STACK } from "../utils/systemFonts";
+
+/** IR 模式当前生效的字体/排版与主题变量，作为导出预览和所有导出文件的唯一字体来源 */
+export interface ExportTypography {
+  editorFont: string;
+  editorFontSize: string;
+  editorLineHeight: string;
+  /** IR 顶层块之间的实际间距（flex gap 计算值，如 "9px"） */
+  paragraphSpacing: string;
+  codeFont: string;
+  codeFontSize: string;
+  codeLineHeight: string;
+  /** documentElement 上生效的自定义属性（含用户设置与自定义主题覆盖） */
+  rootVars: Record<string, string>;
+  /** 当前已加载的跨域网页字体链接，需随导出 HTML/预览一起加载 */
+  webFontLinks: string[];
+}
+
+/** 采集 IR 模式实际显示的字体/排版参数与根 CSS 变量 */
+export function collectExportTypography(): ExportTypography {
+  const rootStyle = getComputedStyle(document.documentElement);
+  const irEditor = document.querySelector(".tiptap-editor .tiptap") as HTMLElement | null;
+  const editorStyle = irEditor ? getComputedStyle(irEditor) : null;
+  const irPre = irEditor?.querySelector("pre") as HTMLElement | null;
+  const preStyle = irPre ? getComputedStyle(irPre) : null;
+  const rootVar = (name: string) => rootStyle.getPropertyValue(name).trim();
+
+  const rootVars: Record<string, string> = {};
+  for (const prop of Array.from(rootStyle)) {
+    if (!prop.startsWith("--")) continue;
+    const value = rootStyle.getPropertyValue(prop).trim();
+    if (value) rootVars[prop] = value;
+  }
+
+  const webFontLinks = Array.from(
+    document.querySelectorAll<HTMLLinkElement>(
+      'link[rel="stylesheet"][id="lxgw-wenkai-font"], link[rel="stylesheet"][id="lxgw-xinxihei-font"]',
+    ),
+  )
+    .map((link) => link.href)
+    .filter(Boolean);
+
+  return {
+    editorFont: editorStyle?.fontFamily || rootVar("--editor-font") || DEFAULT_EDITOR_FONT_STACK,
+    editorFontSize: editorStyle?.fontSize || rootVar("--editor-font-size") || "16px",
+    editorLineHeight: editorStyle?.lineHeight || rootVar("--editor-line-height") || "1.6",
+    paragraphSpacing:
+      (editorStyle?.rowGap && editorStyle.rowGap !== "normal" ? editorStyle.rowGap : "") ||
+      rootVar("--editor-paragraph-spacing") ||
+      "0.5em",
+    codeFont: rootVar("--font-mono") || preStyle?.fontFamily || DEFAULT_CODE_FONT_STACK,
+    codeFontSize: rootVar("--font-mono-size") || preStyle?.fontSize || "14px",
+    codeLineHeight: rootVar("--code-line-height") || preStyle?.lineHeight || "1.5",
+    rootVars,
+    webFontLinks,
+  };
+}
+
+/** 生成导出 HTML/预览共用的根变量声明（含固化后的 IR 字体变量） */
+export function buildExportRootCss(typography: ExportTypography): string {
+  const lines = Object.entries(typography.rootVars).map(([k, v]) => `  ${k}: ${v};`);
+  lines.push(
+    `  --export-editor-font: ${typography.editorFont};`,
+    `  --export-editor-font-size: ${typography.editorFontSize};`,
+    `  --export-editor-line-height: ${typography.editorLineHeight};`,
+    `  --export-editor-paragraph-spacing: ${typography.paragraphSpacing};`,
+    `  --export-code-font: ${typography.codeFont};`,
+    `  --export-code-font-size: ${typography.codeFontSize};`,
+    `  --export-code-line-height: ${typography.codeLineHeight};`,
+  );
+  return `:root {\n${lines.join("\n")}\n}`;
+}
 
 /** 收集当前页面所有同源 <style> 的 CSS 文本（用于自包含 HTML 导出） */
 export function collectDocumentCSS(): string {
@@ -345,10 +417,13 @@ export function prepareExportElement(
   themeName: string,
   forceLightTheme = false,
   title?: string,
+  typography?: ExportTypography,
 ): { container: HTMLElement; cleanup: () => void } {
   // 清理编辑器专属 DOM
   raw.removeAttribute("contenteditable");
   raw.classList.add("tiptap-export-content");
+  // 固化 IR 实测块间距，避免预览与导出文件受根变量缺失影响
+  if (typography) raw.style.rowGap = typography.paragraphSpacing;
   // 移除工具栏、源码区和图片编辑 UI（缩放手柄/预览源码按钮），避免它们出现在导出内容中
   raw
     .querySelectorAll(
@@ -378,7 +453,9 @@ export function prepareExportElement(
     boxSizing: "border-box",
     background: forceLightTheme ? "#ffffff" : "var(--bg-primary, #ffffff)",
     color: forceLightTheme ? "#1e293b" : "var(--text-primary, #1f2330)",
-    fontFamily: "var(--editor-font, sans-serif)",
+    fontFamily: typography?.editorFont ?? "var(--editor-font, sans-serif)",
+    fontSize: typography?.editorFontSize ?? "",
+    lineHeight: typography?.editorLineHeight ?? "",
   } as CSSStyleDeclaration);
   container.setAttribute("data-theme", exportTheme);
 

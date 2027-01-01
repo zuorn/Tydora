@@ -51,7 +51,6 @@ import PublishPanel from "./publish/PublishPanel";
 import PublishConfigDialog from "./publish/PublishConfigDialog";
 import { CONFIG_FILE } from "./publish/PublishService";
 import { buildIndexesTogether, persistIndexesToStorage, restoreIndexesFromCache } from "./services/index-builder";
-import { setWelcomeVaultDir } from "./services/welcomeVault";
 
 // 关系图谱 / 白板仅在打开时渲染，按需加载（避免 d3、@xyflow 进入首屏 bundle）
 const GraphView = lazy(() => import("./graph").then((m) => ({ default: m.GraphView })));
@@ -1220,7 +1219,6 @@ function App({ initialFilePath, initialVaultPath }: { initialFilePath?: string |
       try {
         const dir = await invoke<string>("ensure_welcome_vault");
         if (cancelled) { finish(); return; }
-        setWelcomeVaultDir(dir);
         // 老用户（已有仓库）不做注入，仅在下次"管理仓库"里可以手动打开该目录
         if (vaults.length > 0) { finish(); return; }
         const lang = i18n.language?.startsWith("zh") ? "zh-CN" : "en-US";

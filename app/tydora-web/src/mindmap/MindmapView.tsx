@@ -28,6 +28,7 @@ export interface MindmapViewHandle {
 }
 
 const transformer = new Transformer();
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 function getMindmapSettings(): MindmapSettings {
   try {
@@ -377,8 +378,8 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
     }
   }, [expandLevel]);
 
-  // ── Generate SVG string from current mindmap (reusable for export & copy) ──
-  const generateSvgString = useCallback((): string | null => {
+  // ── Build a self-contained SVG string from the current mindmap (export & copy) ──
+  const buildStandaloneSvg = useCallback((includeXmlDeclaration = false): string | null => {
     const svgEl = svgRef.current;
     if (!svgEl) return null;
 
@@ -394,7 +395,6 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
     const vbW = Math.ceil(bbox.width + padding * 2);
     const vbH = Math.ceil(bbox.height + padding * 2);
 
-    // Deep-clone the SVG, resetting g transform
     const clone = svgEl.cloneNode(true) as SVGSVGElement;
     const gClone = clone.querySelector("g");
     if (gClone) {
@@ -405,34 +405,62 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
     clone.setAttribute("width", String(vbW));
     clone.setAttribute("height", String(vbH));
     clone.removeAttribute("tabindex");
-    clone.removeAttribute("class");
-    clone.removeAttribute("style");
+    // 保留 markmap 注入的 class 与 style（含 --markmap-max-width 等），
+    // 否则独立 SVG 中正文换行宽度变化，导致 foreignObject 高度不足、文字被裁切。
+    clone.querySelectorAll(".markmap-node-selected").forEach((el) =>
+      el.classList.remove("markmap-node-selected")
+    );
 
-    // Inline computed styles so the exported SVG looks exactly like the rendered one
+    // 把 --markmap-* CSS 变量固化为具体值，避免独立 SVG 缺少 :root 主题变量而颜色错乱
+    const computedSvg = getComputedStyle(svgEl);
+    const markmapVars = new Set<string>();
+    let extraCss = "";
+    try {
+      for (const sheet of Array.from(document.styleSheets)) {
+        try {
+          for (const rule of Array.from(sheet.cssRules || [])) {
+            if (!(rule instanceof CSSStyleRule)) continue;
+            for (const prop of Array.from(rule.style)) {
+              if (prop.startsWith("--markmap-")) markmapVars.add(prop);
+            }
+            if (/\.(markmap|mindmap)/.test(rule.selectorText)) {
+              extraCss += rule.cssText + "\n";
+            }
+          }
+        } catch {
+          // Cross-origin stylesheet – skip
+        }
+      }
+    } catch {
+      // CSS capture failed – continue without extra styles
+    }
+    for (const prop of markmapVars) {
+      const value = computedSvg.getPropertyValue(prop).trim();
+      if (value) clone.style.setProperty(prop, value);
+    }
+    const bgColor = containerRef.current
+      ? getComputedStyle(containerRef.current).backgroundColor
+      : "";
+    if (bgColor && bgColor !== "transparent" && !/^rgba\(0,\s*0,\s*0,\s*0\)$/.test(bgColor)) {
+      clone.style.backgroundColor = bgColor;
+    }
+
+    // 仅对 SVG 命名空间元素内联呈现属性；foreignObject 内的 XHTML 由 CSS 规则控制，
+    // 避免把 presentation attribute 误写到 HTML 元素上影响文字布局。
+    const svgVisualProps: string[] = [
+      "fill", "stroke", "stroke-width", "stroke-dasharray",
+      "stroke-linecap", "stroke-linejoin", "stroke-opacity",
+      "fill-opacity", "opacity", "color", "font-family",
+      "font-size", "font-weight", "font-style",
+      "text-anchor", "dominant-baseline",
+    ];
     const originalElements = svgEl.querySelectorAll("*");
     const cloneElements = clone.querySelectorAll("*");
     for (let i = 0; i < originalElements.length; i++) {
       const orig = originalElements[i] as SVGElement;
+      if (orig.namespaceURI !== SVG_NS) continue;
       const cl = cloneElements[i] as SVGElement;
       const computed = getComputedStyle(orig);
-      const svgVisualProps: string[] = [
-        "fill",
-        "stroke",
-        "stroke-width",
-        "stroke-dasharray",
-        "stroke-linecap",
-        "stroke-linejoin",
-        "stroke-opacity",
-        "fill-opacity",
-        "opacity",
-        "color",
-        "font-family",
-        "font-size",
-        "font-weight",
-        "font-style",
-        "text-anchor",
-        "dominant-baseline",
-      ];
       for (const prop of svgVisualProps) {
         let value = computed.getPropertyValue(prop);
         if (!value) continue;
@@ -444,35 +472,18 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
       }
     }
 
-    // Also capture relevant CSS rules from document stylesheets as fallback
-    try {
-      let extraCss = "";
-      for (const sheet of Array.from(document.styleSheets)) {
-        try {
-          for (const rule of Array.from(sheet.cssRules || [])) {
-            if (
-              rule instanceof CSSStyleRule &&
-              /\.(markmap|mindmap)/.test(rule.selectorText)
-            ) {
-              extraCss += rule.cssText + "\n";
-            }
-          }
-        } catch {
-          // Cross-origin stylesheet – skip
-        }
-      }
-      if (extraCss) {
-        const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
-        styleEl.textContent = extraCss;
-        clone.insertBefore(styleEl, clone.firstChild);
-      }
-    } catch {
-      // CSS capture failed – continue without extra styles
+    if (extraCss) {
+      const styleEl = document.createElementNS(SVG_NS, "style");
+      styleEl.textContent = extraCss;
+      clone.insertBefore(styleEl, clone.firstChild);
     }
 
-    // Serialize SVG
     const serializer = new XMLSerializer();
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + serializer.serializeToString(clone);
+    const serialized = serializer.serializeToString(clone);
+    const fixedSvg = /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/.test(serialized)
+      ? serialized
+      : serialized.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+    return (includeXmlDeclaration ? '<?xml version="1.0" encoding="UTF-8"?>\n' : "") + fixedSvg;
   }, []);
 
   // ── Export as SVG via custom event ──
@@ -487,7 +498,7 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
       // Step 2: Wait for fit animation to settle, then export
       setTimeout(async () => {
         try {
-          const svgString = generateSvgString();
+          const svgString = buildStandaloneSvg(true);
           if (!svgString) return;
 
           // Let user choose save path
@@ -508,108 +519,7 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
 
     window.addEventListener("mindmap-export", handleExport);
     return () => window.removeEventListener("mindmap-export", handleExport);
-  }, [generateSvgString]);
-
-  // ── Build a self-contained SVG string optimized for Image loading (no XML decl) ──
-  const buildStandaloneSvg = useCallback((): string | null => {
-    const svgEl = svgRef.current;
-    if (!svgEl) {
-      console.error("[MindmapCopy] svgRef is null");
-      return null;
-    }
-
-    const gEl = svgEl.querySelector("g") as SVGGElement | null;
-    if (!gEl) {
-      console.error("[MindmapCopy] No inner <g> element found");
-      return null;
-    }
-
-    const bbox = gEl.getBBox();
-    if (!bbox || bbox.width === 0 || bbox.height === 0) {
-      console.error("[MindmapCopy] Invalid bbox:", bbox);
-      return null;
-    }
-
-    const padding = 20;
-    const vbX = bbox.x - padding;
-    const vbY = bbox.y - padding;
-    const vbW = Math.ceil(bbox.width + padding * 2);
-    const vbH = Math.ceil(bbox.height + padding * 2);
-
-    // Clone SVG
-    const clone = svgEl.cloneNode(true) as SVGSVGElement;
-
-    // Reset transform on the inner <g> so content starts at origin
-    const gClone = clone.querySelector("g");
-    if (gClone) {
-      gClone.setAttribute("transform", "translate(0,0) scale(1)");
-    }
-
-    // Set viewBox to crop to content area
-    clone.setAttribute("viewBox", `${vbX} ${vbY} ${vbW} ${vbH}`);
-    clone.setAttribute("width", String(vbW));
-    clone.setAttribute("height", String(vbH));
-    clone.removeAttribute("tabindex");
-    clone.removeAttribute("class");
-    clone.removeAttribute("style");
-
-    // Inline computed styles so the standalone SVG renders correctly
-    const originalElements = svgEl.querySelectorAll("*");
-    const cloneElements = clone.querySelectorAll("*");
-    for (let i = 0; i < originalElements.length; i++) {
-      const orig = originalElements[i] as SVGElement;
-      const cl = cloneElements[i] as SVGElement;
-      const computed = getComputedStyle(orig);
-      const svgVisualProps: string[] = [
-        "fill", "stroke", "stroke-width", "stroke-dasharray",
-        "stroke-linecap", "stroke-linejoin", "stroke-opacity",
-        "fill-opacity", "opacity", "color", "font-family",
-        "font-size", "font-weight", "font-style",
-        "text-anchor", "dominant-baseline",
-      ];
-      for (const prop of svgVisualProps) {
-        let value = computed.getPropertyValue(prop);
-        if (!value) continue;
-        if (value === "normal" || value === "auto") continue;
-        if (value === "transparent" || value === "rgba(0, 0, 0, 0)" || value === "rgba(0,0,0,0)") {
-          value = "none";
-        }
-        cl.setAttribute(prop, value);
-      }
-    }
-
-    // Capture CSS rules for markmap classes as inline <style>
-    try {
-      let extraCss = "";
-      for (const sheet of Array.from(document.styleSheets)) {
-        try {
-          for (const rule of Array.from(sheet.cssRules || [])) {
-            if (rule instanceof CSSStyleRule && /\.(markmap|mindmap)/.test(rule.selectorText)) {
-              extraCss += rule.cssText + "\n";
-            }
-          }
-        } catch { /* cross-origin */ }
-      }
-      if (extraCss) {
-        const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
-        styleEl.textContent = extraCss;
-        clone.insertBefore(styleEl, clone.firstChild);
-      }
-    } catch { /* CSS capture failed */ }
-
-    // Serialize WITHOUT XML declaration (cleaner for Image loading)
-    const serializer = new XMLSerializer();
-    const svgStr = serializer.serializeToString(clone);
-
-    // Ensure xmlns is present (required when loaded as standalone image)
-    const hasXmlns = /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/.test(svgStr);
-    const fixedSvg = hasXmlns
-      ? svgStr
-      : svgStr.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
-
-    console.log("[MindmapCopy] Built standalone SVG, size:", fixedSvg.length, "dims:", vbW, "x", vbH);
-    return fixedSvg;
-  }, []);
+  }, [buildStandaloneSvg]);
 
   // ── Copy mindmap image to clipboard via custom event ──
   useEffect(() => {
@@ -622,6 +532,7 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
       const mm = mmRef.current;
       if (!mm) {
         console.error("[MindmapCopy] markmap instance not available");
+        window.dispatchEvent(new CustomEvent("mindmap-copy-error"));
         copying = false;
         return;
       }
@@ -633,79 +544,58 @@ export default function MindmapView({ content, expandLevel, onExpandLevelChange,
         try {
           // Step 1: Build a self-contained SVG string
           const svgString = buildStandaloneSvg();
-          if (!svgString) {
-            copying = false;
-            return;
-          }
+          if (!svgString) throw new Error("Failed to build standalone SVG");
 
           // Step 2: Load SVG as Image via data URL (base64 for maximum compatibility)
-          let pngBytes: Uint8Array;
-          {
-            const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-              const image = new Image();
-              image.onload = () => resolve(image);
-              image.onerror = (e) => {
-                console.error("[MindmapCopy] Image load error:", e);
-                reject(new Error("SVG failed to render as Image"));
-              };
-              // Base64 encoding avoids all special-character issues in data URLs
-              const base64 = btoa(unescape(encodeURIComponent(svgString)));
-              image.src = "data:image/svg+xml;base64," + base64;
-            });
+          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = (e) => {
+              console.error("[MindmapCopy] Image load error:", e);
+              reject(new Error("SVG failed to render as Image"));
+            };
+            // Base64 encoding avoids all special-character issues in data URLs
+            const base64 = btoa(unescape(encodeURIComponent(svgString)));
+            image.src = "data:image/svg+xml;base64," + base64;
+          });
 
-            console.log("[MindmapCopy] Image loaded:", img.naturalWidth, "x", img.naturalHeight);
-
-            if (img.naturalWidth === 0 || img.naturalHeight === 0) {
-              console.error("[MindmapCopy] Image has zero dimensions");
-              copying = false;
-              return;
-            }
-
-            // Step 3: Draw image on canvas and export as PNG blob
-            const canvas = document.createElement("canvas");
-            const scale = 2; // 2x for sharper output
-            canvas.width = img.naturalWidth * scale;
-            canvas.height = img.naturalHeight * scale;
-
-            const ctx = canvas.getContext("2d");
-            if (!ctx) {
-              console.error("[MindmapCopy] Failed to get canvas 2d context");
-              copying = false;
-              return;
-            }
-
-            // Fill white background
-            ctx.fillStyle = "#ffffff";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.scale(scale, scale);
-            ctx.drawImage(img, 0, 0);
-
-            console.log("[MindmapCopy] Canvas drawn:", canvas.width, "x", canvas.height);
-
-            const blob = await new Promise<Blob | null>((resolve) =>
-              canvas.toBlob(resolve, "image/png")
-            );
-            if (!blob) {
-              console.error("[MindmapCopy] Canvas toBlob returned null");
-              copying = false;
-              return;
-            }
-
-            const arrayBuf = await blob.arrayBuffer();
-            pngBytes = new Uint8Array(arrayBuf);
-            console.log("[MindmapCopy] PNG blob size:", pngBytes.length, "bytes");
+          if (img.naturalWidth === 0 || img.naturalHeight === 0) {
+            throw new Error("Image has zero dimensions");
           }
+
+          // Step 3: Draw image on canvas and export as PNG blob
+          const canvas = document.createElement("canvas");
+          const scale = 2; // 2x for sharper output
+          canvas.width = img.naturalWidth * scale;
+          canvas.height = img.naturalHeight * scale;
+
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error("Failed to get canvas 2d context");
+
+          // 用当前主题画布底色填充，避免暗色主题下浅色文字在白底上看不清
+          const bgColor = containerRef.current
+            ? getComputedStyle(containerRef.current).backgroundColor
+            : "";
+          ctx.fillStyle = bgColor && bgColor !== "transparent" && !/^rgba\(0,\s*0,\s*0,\s*0\)$/.test(bgColor)
+            ? bgColor
+            : "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.scale(scale, scale);
+          ctx.drawImage(img, 0, 0);
+
+          const blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, "image/png")
+          );
+          if (!blob) throw new Error("Canvas toBlob returned null");
+
+          const pngBytes = new Uint8Array(await blob.arrayBuffer());
 
           // Step 4: Write to system clipboard via Tauri native API
-          try {
-            await writeImage(pngBytes);
-            console.log("[MindmapCopy] Image written to clipboard successfully");
-            window.dispatchEvent(new CustomEvent("mindmap-copy-success"));
-          } catch (clipErr) {
-            console.error("[MindmapCopy] Clipboard writeImage failed:", clipErr);
-          }
+          await writeImage(pngBytes);
+          window.dispatchEvent(new CustomEvent("mindmap-copy-success"));
         } catch (err) {
           console.error("[MindmapCopy] Failed:", err);
+          window.dispatchEvent(new CustomEvent("mindmap-copy-error"));
         } finally {
           copying = false;
         }

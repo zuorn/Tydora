@@ -19,6 +19,7 @@ import {
   UnderlineType,
   LevelFormat,
 } from "docx";
+import type { ExportTypography } from "./dom";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -50,27 +51,68 @@ const HEADING_OUTLINE_LEVEL: Record<string, number> = {
   h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6,
 };
 
-const HEADING_SIZE: Record<string, number> = {
-  h1: 40, // 20pt
-  h2: 36, // 18pt
-  h3: 32, // 16pt
-  h4: 28, // 14pt
-  h5: 24, // 12pt
-  h6: 22, // 11pt
-};
-
-// 字体大小以半点（half-point）为单位
-const BODY_SIZE = 22;  // 11pt
-const CODE_SIZE = 18;  // 9pt
-
 // A4 内容区可用宽度（DXA 单位，1 DXA = 1/20 点 = 1/1440 英寸）
 // A4 = 210mm = 11906 DXA，左右边距各 1800 DXA
 const CONTENT_WIDTH = 11906 - 1800 - 1800; // 8306 DXA
 
-// 中文字体：同时指定西文 + 东亚字体，确保中英文混排时各自正确
-const DEFAULT_FONT = "DengXian";          // 等线（中文正文）
-const HEADING_FONT = "Microsoft YaHei";  // 微软雅黑（标题）
-const CODE_FONT = "Consolas";             // 等宽英文
+interface DocxTypography {
+  bodyFont: string;
+  headingFont: string;
+  codeFont: string;
+  /** 半点（half-point）为单位，1pt = 2 半点 */
+  bodySize: number;
+  codeSize: number;
+  headingSizes: Record<string, number>;
+}
+
+/** 从 IR 的 font-family 栈中取 Word 可用的首个具体字体名 */
+function firstConcreteFont(stack: string, fallback: string): string {
+  const first = stack.split(",")[0]?.trim().replace(/^['"]|['"]$/g, "");
+  if (!first || /^(-apple-system|system-ui|blinkmacsystemfont|ui-sans-serif|ui-monospace|sans-serif|serif|monospace|system)$/i.test(first)) {
+    return fallback;
+  }
+  return first;
+}
+
+/** px → Word 半点（1px = 0.75pt = 1.5 半点） */
+function pxToHalfPoints(px: string | number | undefined, fallback: number): number {
+  const n = typeof px === "number" ? px : parseFloat(px ?? "");
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 0.75) : fallback;
+}
+
+function resolveDocxTypography(raw: HTMLElement, typography?: ExportTypography): DocxTypography {
+  const rawStyle = getComputedStyle(raw);
+  const editorFont = typography?.editorFont || rawStyle.fontFamily;
+  const editorFontSize = typography?.editorFontSize || rawStyle.fontSize;
+  const codeFont = typography?.codeFont || getComputedStyle(raw.querySelector("pre") ?? raw).fontFamily;
+  const codeFontSize = typography?.codeFontSize || getComputedStyle(raw.querySelector("pre") ?? raw).fontSize;
+
+  const bodyFont = firstConcreteFont(editorFont, "Microsoft YaHei");
+  const bodySize = pxToHalfPoints(editorFontSize, 22);
+  // IR 标题字号为正文 em 倍数：h1 2em, h2 1.5em, ...
+  const headingEm: Record<string, number> = { h1: 2, h2: 1.5, h3: 1.25, h4: 1.1, h5: 1, h6: 0.9 };
+  const headingSizes = Object.fromEntries(
+    Object.entries(headingEm).map(([tag, em]) => [tag, Math.round(bodySize * em)]),
+  );
+  return {
+    bodyFont,
+    headingFont: bodyFont,
+    codeFont: firstConcreteFont(codeFont, "Consolas"),
+    bodySize,
+    codeSize: pxToHalfPoints(codeFontSize, 18),
+    headingSizes,
+  };
+}
+
+// 当前导出使用的字体/字号（由 exportDocxBytes 从 IR 快照初始化）
+let activeTypography: DocxTypography = {
+  bodyFont: "Microsoft YaHei",
+  headingFont: "Microsoft YaHei",
+  codeFont: "Consolas",
+  bodySize: 22,
+  codeSize: 18,
+  headingSizes: { h1: 44, h2: 33, h3: 28, h4: 24, h5: 22, h6: 20 },
+};
 
 // 显式文本颜色（Word 不设 color 时可能被内置样式覆盖）
 const HEADING_COLOR = "111827"; // 接近黑色的深灰，标题用
@@ -139,8 +181,8 @@ function parseInlines(node: Node, base: RunStyle = {}): (TextRun | ExternalHyper
     if (tag === "u") next.underline = { type: UnderlineType.SINGLE };
     if (tag === "mark") next.highlight = "yellow";
     if (tag === "code") {
-      next.font = CODE_FONT;
-      next.size = CODE_SIZE;
+      next.font = activeTypography.codeFont;
+      next.size = activeTypography.codeSize;
       next.color = BODY_COLOR;
     }
     if (tag === "sup") next.superScript = true;
@@ -176,12 +218,12 @@ function parseInlines(node: Node, base: RunStyle = {}): (TextRun | ExternalHyper
 /** 标题 h1-h6 → 粗体大号 Paragraph（不用 Word 内置 HeadingLevel，避免自带蓝色主题色） */
 function heading(el: HTMLElement): Paragraph {
   const tag = el.tagName.toLowerCase();
-  const size = HEADING_SIZE[tag] || BODY_SIZE;
+  const size = activeTypography.headingSizes[tag] || activeTypography.bodySize;
   const isTopLevel = tag === "h1" || tag === "h2";
   return new Paragraph({
     children: parseInlines(el, {
       bold: true,
-      font: HEADING_FONT,
+      font: activeTypography.headingFont,
       size,
       color: HEADING_COLOR,
     }),
@@ -193,7 +235,7 @@ function heading(el: HTMLElement): Paragraph {
 
 /** 普通段落 <p> → Paragraph */
 function paragraph(el: HTMLElement, extra: Record<string, unknown> = {}): Paragraph {
-  const children = parseInlines(el, { size: BODY_SIZE, font: DEFAULT_FONT, color: BODY_COLOR });
+  const children = parseInlines(el, { size: activeTypography.bodySize, font: activeTypography.bodyFont, color: BODY_COLOR });
   if (children.length === 0) {
     return new Paragraph({ spacing: { after: 60 }, ...extra } as any);
   }
@@ -208,7 +250,7 @@ function blockquote(el: HTMLElement): Block[] {
     if (tag === "p") {
       return [
         new Paragraph({
-          children: parseInlines(childEl, { size: BODY_SIZE, font: DEFAULT_FONT, color: BODY_COLOR }),
+          children: parseInlines(childEl, { size: activeTypography.bodySize, font: activeTypography.bodyFont, color: BODY_COLOR }),
           indent: { left: 720 },
           spacing: { after: 60 },
           border: { left: { style: BorderStyle.SINGLE, size: 3, color: "CCCCCC" } },
@@ -233,8 +275,8 @@ function codeBlock(el: HTMLElement): Paragraph {
     children.push(
       new TextRun({
         text: line || " ",
-        font: CODE_FONT,
-        size: CODE_SIZE,
+        font: activeTypography.codeFont,
+        size: activeTypography.codeSize,
         color: BODY_COLOR,
       }),
     );
@@ -276,10 +318,10 @@ function list(el: HTMLElement, ordered: boolean): Block[] {
     // 任务列表：使用 ☑/☐ 作为前缀文本（无编号）
     const prefixRuns: TextRun[] = [];
     if (isTask) {
-      prefixRuns.push(new TextRun({ text: checked ? "\u2611 " : "\u2610 ", size: BODY_SIZE, font: "Segoe UI Symbol", color: BODY_COLOR }));
+      prefixRuns.push(new TextRun({ text: checked ? "\u2611 " : "\u2610 ", size: activeTypography.bodySize, font: "Segoe UI Symbol", color: BODY_COLOR }));
     }
 
-    const bodyRuns = parseInlines(textEl, { size: BODY_SIZE, font: DEFAULT_FONT, color: BODY_COLOR });
+    const bodyRuns = parseInlines(textEl, { size: activeTypography.bodySize, font: activeTypography.bodyFont, color: BODY_COLOR });
     const children = [...prefixRuns, ...bodyRuns];
 
     const paraOpts: Record<string, unknown> = {
@@ -319,8 +361,8 @@ function buildTable(el: HTMLElement): Table {
             new Paragraph({
               children: parseInlines(td as HTMLElement, {
                 bold: isHeader,
-                size: BODY_SIZE,
-                font: DEFAULT_FONT,
+                size: activeTypography.bodySize,
+                font: activeTypography.bodyFont,
                 color: BODY_COLOR,
               }),
             }),
@@ -395,7 +437,7 @@ function callout(el: HTMLElement): Block[] {
               new TextRun({
                 text: cleanTitle,
                 bold: true,
-                font: HEADING_FONT,
+                font: activeTypography.headingFont,
                 size: 24, // 12pt
                 color: titleColor,
               }),
@@ -415,7 +457,7 @@ function callout(el: HTMLElement): Block[] {
       const pClone = childEl.cloneNode(true) as HTMLElement;
       // 移除隐藏的 [!TYPE] 标记文本
       pClone.querySelectorAll(".callout-title-marker").forEach((el) => el.remove());
-      const children = parseInlines(pClone, { size: BODY_SIZE, font: DEFAULT_FONT, color: BODY_COLOR });
+      const children = parseInlines(pClone, { size: activeTypography.bodySize, font: activeTypography.bodyFont, color: BODY_COLOR });
       if (children.length === 0) continue;
       blocks.push(
         new Paragraph({
@@ -437,7 +479,7 @@ function callout(el: HTMLElement): Block[] {
         if ((li as HTMLElement).tagName?.toLowerCase() !== "li") continue;
         idx++;
         const liEl = li as HTMLElement;
-        const bodyRuns = parseInlines(liEl, { size: BODY_SIZE, font: DEFAULT_FONT, color: BODY_COLOR });
+        const bodyRuns = parseInlines(liEl, { size: activeTypography.bodySize, font: activeTypography.bodyFont, color: BODY_COLOR });
         if (bodyRuns.length === 0) continue;
         blocks.push(
           new Paragraph({
@@ -461,7 +503,7 @@ function callout(el: HTMLElement): Block[] {
       const runs: TextRun[] = [];
       lines.forEach((line, i) => {
         if (i > 0) runs.push(new TextRun({ break: 1 }));
-        runs.push(new TextRun({ text: line || " ", font: CODE_FONT, size: CODE_SIZE, color: BODY_COLOR }));
+        runs.push(new TextRun({ text: line || " ", font: activeTypography.codeFont, size: activeTypography.codeSize, color: BODY_COLOR }));
       });
       blocks.push(
         new Paragraph({
@@ -550,7 +592,7 @@ function frontmatterBlock(el: HTMLElement): Block[] {
   // 标签条
   blocks.push(new Paragraph({
     children: [
-      new TextRun({ text: "METADATA", bold: true, font: CODE_FONT, size: 14, color: "6B7280" }),
+      new TextRun({ text: "METADATA", bold: true, font: activeTypography.codeFont, size: 14, color: "6B7280" }),
     ],
     spacing: { before: 160, after: 20 },
   }));
@@ -561,7 +603,7 @@ function frontmatterBlock(el: HTMLElement): Block[] {
   lines.forEach((line, idx) => {
     if (idx > 0) children.push(new TextRun({ break: 1 }));
     children.push(
-      new TextRun({ text: line || " ", font: CODE_FONT, size: CODE_SIZE, color: BODY_COLOR }),
+      new TextRun({ text: line || " ", font: activeTypography.codeFont, size: activeTypography.codeSize, color: BODY_COLOR }),
     );
   });
   blocks.push(new Paragraph({
@@ -639,7 +681,8 @@ function elementToBlocks(el: Element): Block[] {
  * 将编辑器克隆的 DOM 节点转换为标准 .docx 二进制数据
  * @param raw - 包含导出内容的 HTMLElement（通常是 .export-page 内的内容）
  */
-export async function exportDocxBytes(raw: HTMLElement): Promise<Uint8Array> {
+export async function exportDocxBytes(raw: HTMLElement, typography?: ExportTypography): Promise<Uint8Array> {
+  activeTypography = resolveDocxTypography(raw, typography);
   const blocks: Block[] = Array.from(raw.children).flatMap(c =>
     elementToBlocks(c),
   );
@@ -701,8 +744,8 @@ export async function exportDocxBytes(raw: HTMLElement): Promise<Uint8Array> {
       default: {
         document: {
           run: {
-            font: DEFAULT_FONT,
-            size: BODY_SIZE,
+            font: activeTypography.bodyFont,
+            size: activeTypography.bodySize,
           },
         },
       },

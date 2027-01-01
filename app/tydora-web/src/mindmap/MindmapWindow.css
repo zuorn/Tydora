@@ -1,8 +1,10 @@
 .mindmap-window {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  width: 100vw;
+  /* 用 100% 而不是 100vw/100vh：#root 有 1px 边框，100vw/100vh 会比内容区多 2px，
+     溢出部分会盖住窗口边框并触发 1px 滚动，导致窗口看起来"没有边框"。 */
+  height: 100%;
+  width: 100%;
   background: var(--bg-primary);
 }
 
@@ -131,4 +133,20 @@
   flex: 1;
   overflow: hidden;
   display: flex;
+}
+
+.mindmap-copy-toast {
+  position: fixed;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  z-index: 9999;
+  pointer-events: none;
 }

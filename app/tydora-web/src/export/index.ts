@@ -5,6 +5,7 @@ import { writeFile } from "@tauri-apps/plugin-fs";
 import { parseColor } from "../themes/colorUtils";
 import {
   collectDocumentCSS,
+  collectExportTypography,
   inlineImages,
   prepareExportElement,
   rasterizeMermaidSvgsForDocx,
@@ -75,8 +76,13 @@ export async function buildExportArtifact(format: ExportFormat, ctx: ExportConte
   // 导出相关重库（html2canvas / jspdf / docx 等）按需加载，避免拖慢应用启动
   const { buildHtmlDoc, buildWechatHtml, exportPdfBytes, renderToPng } = await import("./exporters");
 
+  // 采集 IR 模式当前生效的字体/排版，预览与导出文件共用同一份快照
+  const typography = collectExportTypography();
+
   // Word 导出固定使用浅色主题，避免暗色主题下文字/背景异常
-  const { container, cleanup } = prepareExportElement(raw, ctx.themeName, format === "docx", ctx.title);
+  const { container, cleanup } = prepareExportElement(
+    raw, ctx.themeName, format === "docx", ctx.title, typography,
+  );
   try {
     // 内联本地/远程图片，使产物自包含
     await inlineImages(raw);
@@ -92,12 +98,18 @@ export async function buildExportArtifact(format: ExportFormat, ctx: ExportConte
       previewPageBackground = "#ffffff";
     }
     // docx 导出时 forceLightTheme 已确保底层 DOM 为浅色背景，预览 HTML 可沿用用户所选主题
-    const htmlDoc = buildHtmlDoc(raw, css, ctx.themeName, ctx.title, { pageBackground: previewPageBackground });
+    const htmlDoc = buildHtmlDoc(raw, css, ctx.themeName, ctx.title, {
+      pageBackground: previewPageBackground,
+      typography,
+    });
 
     switch (format) {
       case "html":
         return {
-          content: buildHtmlDoc(raw, css, ctx.themeName, ctx.title, { exportShadow: true }),
+          content: buildHtmlDoc(raw, css, ctx.themeName, ctx.title, {
+            exportShadow: true,
+            typography,
+          }),
           previewHtml: htmlDoc,
         };
       case "docx": {
@@ -106,7 +118,7 @@ export async function buildExportArtifact(format: ExportFormat, ctx: ExportConte
         await rasterizeMermaidSvgsForDocx(raw);
         // 移除导出 header（icon + 名称），Word 文档不需要应用标识
         raw.querySelector(".export-app-header")?.remove();
-        const bytes = await exportDocxBytes(raw);
+        const bytes = await exportDocxBytes(raw, typography);
         return { content: bytes, previewHtml: htmlDoc };
       }
       case "pdf": {
@@ -121,7 +133,7 @@ export async function buildExportArtifact(format: ExportFormat, ctx: ExportConte
         return { content: dataUrlToUint8(dataUrl), previewPng: dataUrl };
       }
       case "wechat": {
-        const wechatHtml = buildWechatHtml(raw, css, ctx.themeName, ctx.title);
+        const wechatHtml = buildWechatHtml(raw, css, ctx.themeName, ctx.title, typography);
         return { content: wechatHtml, previewHtml: wechatHtml };
       }
     }

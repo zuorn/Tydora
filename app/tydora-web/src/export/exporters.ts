@@ -2,6 +2,7 @@
 import html2canvas from "html2canvas";
 import { jsPDF } from "jspdf";
 import hljs from "highlight.js";
+import { buildExportRootCss, type ExportTypography } from "./dom";
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -63,8 +64,9 @@ export function buildHtmlDoc(
   css: string,
   themeName: string,
   title: string,
-  options?: { exportShadow?: boolean; pageBackground?: string },
+  options?: { exportShadow?: boolean; pageBackground?: string; typography?: ExportTypography },
 ): string {
+  const typography = options?.typography;
   // 安全清理：移除所有 <script> 标签和内联事件处理器，避免在 iframe srcDoc /
   // 导出的 HTML 中触发 "Unexpected end of input" 及 "Blocked script execution" 等错误。
   raw.querySelectorAll("script").forEach((el) => el.remove());
@@ -109,8 +111,10 @@ html, body { background: var(--bg-secondary, #f5f5f5); }
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title)}</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Crect width='32' height='32' rx='7' fill='%238a5cf5'/%3E%3Cg stroke='%23fff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M10 11 L16 21 M22 11 L16 21 M10 11 L22 11'/%3E%3C/g%3E%3Cg fill='%23fff'%3E%3Ccircle cx='10' cy='11' r='3'/%3E%3Ccircle cx='22' cy='11' r='3'/%3E%3Ccircle cx='16' cy='21' r='3'/%3E%3C/g%3E%3C/svg%3E" />
+${typography?.webFontLinks.map((href) => `<link rel="stylesheet" href="${escapeHtml(href)}" />`).join("\n") ?? ""}
 <style>
 ${css}
+${typography ? buildExportRootCss(typography) : ""}
 </style>
 <style>
 html, body { margin: 0; height: 100%; overflow-y: auto; }
@@ -136,27 +140,51 @@ html::-webkit-scrollbar-thumb:hover, body::-webkit-scrollbar-thumb:hover {
   box-sizing: border-box;
   background: ${pageBackground};
   color: var(--text-primary, #1f2330);
+  font-family: var(--export-editor-font, var(--editor-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif));
+  font-size: var(--export-editor-font-size, var(--editor-font-size, 16px));
+  line-height: var(--export-editor-line-height, var(--editor-line-height, 1.6));
 }
+/* 块级间距与 IR 模式一致：由内容根容器的 flex gap 统一承担，不靠各自 margin */
+.export-page .tiptap-export-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--export-editor-paragraph-spacing, var(--editor-paragraph-spacing, 0.5em));
+}
+.export-page .tiptap-export-content > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+/* 与 IR 模式标题上方呼吸感一致（.tiptap-editor .tiptap > :where(h1..h6)） */
+.export-page .tiptap-export-content > :where(h1, h2, h3, h4, h5, h6) {
+  padding-top: 0.5em;
+}
+/* 标题字号/字重与 IR 模式 .tiptap-editor h1~h6 一致 */
+.export-page h1 { font-size: 2em; margin: 0; font-weight: 600; }
+.export-page h2 { font-size: 1.5em; margin: 0; font-weight: 600; }
+.export-page h3 { font-size: 1.25em; margin: 0; font-weight: 600; }
+.export-page h4 { font-size: 1.1em; margin: 0; font-weight: 600; }
+.export-page h5 { font-size: 1em; margin: 0; font-weight: 600; }
+.export-page h6 { font-size: 0.9em; margin: 0; font-weight: 600; }
 .export-page p {
-  margin: 0.5em 0;
-  line-height: 1.6;
+  margin: 0;
+  line-height: var(--export-editor-line-height, var(--editor-line-height, 1.6));
 }
 .export-page hr {
   border: none;
   border-top: 1px solid var(--border, #d9ede5);
-  margin: 2em 0;
+  margin: 0;
 }
 .export-page ul,
 .export-page ol {
   padding-left: 2em;
-  margin: 0.5em 0;
+  margin: 0;
   position: relative;
 }
 .export-page ul { list-style-type: disc; }
 .export-page ol { list-style-type: decimal; }
 .export-page ul ul { list-style-type: circle; }
 .export-page ul ul ul { list-style-type: square; }
-.export-page li { margin: 0.25em 0; }
+.export-page li { margin: 0; padding-block: 0.125em; }
 .export-page li > p { margin: 0; }
 
 /* 嵌套无序列表缩进引导竖线（画在嵌套 ul 上，比画在父 li 上更容易对齐） */
@@ -265,10 +293,14 @@ html::-webkit-scrollbar-thumb:hover, body::-webkit-scrollbar-thumb:hover {
 }
 
 .export-page blockquote {
-  border-left: 3px solid var(--border, #d9ede5);
-  padding-left: 1em;
-  margin: 1em 0;
-  color: var(--text-secondary, #666);
+  border-left: var(--blockquote-border-width, 3px) solid var(--blockquote-border, var(--border, #d9ede5));
+  background: var(--blockquote-bg, transparent);
+  color: var(--blockquote-text, var(--text-secondary, #666));
+  padding: var(--padding-blockquote-y, 4px) var(--padding-blockquote-x, 16px);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--export-editor-paragraph-spacing, var(--editor-paragraph-spacing, 0.5em));
 }
 
 .export-page :not(pre) > code {
@@ -276,21 +308,35 @@ html::-webkit-scrollbar-thumb:hover, body::-webkit-scrollbar-thumb:hover {
   padding: var(--padding-code-inline-y, 0.2em) var(--padding-code-inline-x, 0.4em);
   border: 1px solid var(--border, #e0e0e0);
   border-radius: var(--radius-code-inline, 4px);
-  font-family: "Fira Code", "Consolas", monospace;
-  font-size: 0.9em;
-  color: #e83e8c;
+  font-family: var(--export-code-font, var(--font-mono, "Fira Code", "Consolas", monospace));
+  font-size: var(--export-code-font-size, var(--font-mono-size, 14px));
+  color: var(--text-code, #e83e8c);
 }
 
 /* 代码块 */
 .export-page pre {
   background: var(--bg-code, #f5f5f5);
-  border-radius: 6px;
-  padding: 1em;
+  border-radius: var(--radius-code-block, 8px);
+  padding: 16px;
   overflow-x: auto;
-  font-family: "Fira Code", "Consolas", monospace;
-  font-size: 0.9em;
-  line-height: 1.5;
+  font-family: var(--export-code-font, var(--font-mono, "Fira Code", "Consolas", monospace));
+  font-size: var(--export-code-font-size, var(--font-mono-size, 14px));
+  line-height: var(--export-code-line-height, var(--code-line-height, 1.5));
   color: var(--text-primary, #1f2330);
+}
+/* 带工具栏 wrapper 的代码块：四角圆角/底色/边框全部由 wrapper 承担，
+   内层 pre 不再画自己的圆角和底色，避免导出后顶部圆角不完整 */
+.export-page .code-block-toolbar-wrapper {
+  border-radius: var(--radius-code-block, 8px);
+  overflow: hidden;
+  margin: 0;
+}
+.export-page .code-block-toolbar-wrapper > pre.code-block-content {
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  margin: 0;
+  padding: 16px;
 }
 .export-page pre code {
   background: none;
@@ -336,10 +382,15 @@ html::-webkit-scrollbar-thumb:hover, body::-webkit-scrollbar-thumb:hover {
   color: var(--hljs-built_in, #e36209);
 }
 
+.export-page .tableWrapper {
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 0.6em 0;
+}
 .export-page table {
   border-collapse: collapse;
   width: 100%;
-  margin: 1em 0;
+  margin: 0;
 }
 .export-page th,
 .export-page td {
@@ -356,9 +407,12 @@ html::-webkit-scrollbar-thumb:hover, body::-webkit-scrollbar-thumb:hover {
   border-left: 4px solid;
   border-radius: 0 6px 6px 0;
   padding: 12px 16px;
-  margin: 1em 0;
+  margin: 0;
   position: relative;
   color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: var(--export-editor-paragraph-spacing, var(--editor-paragraph-spacing, 0.5em));
 }
 .export-page .callout-title {
   display: block;
@@ -453,6 +507,8 @@ const RENDER_SCALE = 4;
  * 避免 WebView2 下 foreignObject 导致 canvas 被污染（tainted）而无法导出。
  */
 async function renderToCanvas(raw: HTMLElement, backgroundColor: string): Promise<HTMLCanvasElement> {
+  // 确保霞鹜文楷等网页字体已加载完成再栅格化，避免 PDF/长图退回系统字体
+  await document.fonts.ready;
   return html2canvas(raw, {
     backgroundColor,
     scale: RENDER_SCALE,
@@ -828,9 +884,10 @@ export function buildWechatHtml(
   css: string,
   themeName: string,
   title: string,
+  typography?: ExportTypography,
 ): string {
   // 先构建完整 HTML 文档，再从中提取 body 内容并内联样式
-  const fullHtml = buildHtmlDoc(raw, css, themeName, title);
+  const fullHtml = buildHtmlDoc(raw, css, themeName, title, { typography });
 
   const parser = new DOMParser();
   const doc = parser.parseFromString(fullHtml, "text/html");
@@ -847,7 +904,7 @@ export function buildWechatHtml(
   try {
     // 注入原始 CSS 到临时容器中，以便 getComputedStyle 生效
     const styleEl = document.createElement("style");
-    styleEl.textContent = css + `
+    styleEl.textContent = css + (typography ? buildExportRootCss(typography) : "") + `
       .export-page { max-width: 677px; margin: 0; padding: 0; box-shadow: none; border-radius: 0; }
     `;
     container.appendChild(styleEl);
@@ -866,8 +923,13 @@ export function buildWechatHtml(
       if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
         importantProps.push(`background-color:${bg}`);
       }
+      // 字号/字体/行高全部内联，公众号编辑器会过滤 <style>，保证与 IR 显示一致
       const fontSize = computed.fontSize;
       if (fontSize && fontSize !== "16px") importantProps.push(`font-size:${fontSize}`);
+      const fontFamily = computed.fontFamily;
+      if (fontFamily) importantProps.push(`font-family:${fontFamily}`);
+      const lineHeight = computed.lineHeight;
+      if (lineHeight && lineHeight !== "normal") importantProps.push(`line-height:${lineHeight}`);
       const fontWeight = computed.fontWeight;
       if (fontWeight && fontWeight !== "400") importantProps.push(`font-weight:${fontWeight}`);
       const fontStyle = computed.fontStyle;
@@ -917,21 +979,20 @@ export function buildWechatHtml(
         }
       }
 
-      // 代码：使用支持中文的字体栈，避免 monospace 让中文字符被等宽拉宽
+      // 行内代码 / 代码块：沿用 IR 模式的代码字体与字号
       if (el.tagName === "CODE" && el.parentElement?.tagName !== "PRE") {
-        importantProps.push("font-family:'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Source Han Sans CN',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif");
-        importantProps.push("font-size:0.9em");
+        importantProps.push(`font-family:${typography?.codeFont ?? computed.fontFamily}`);
+        importantProps.push(`font-size:${typography?.codeFontSize ?? computed.fontSize}`);
         importantProps.push("background-color:rgba(0,0,0,0.06)");
         importantProps.push("padding:0.15em 0.4em");
         importantProps.push("border-radius:4px");
       }
 
-      // 代码块：使用支持中文的字体栈，避免 monospace 让中文字符被等宽拉宽
       if (el.tagName === "PRE") {
         importantProps.push(`border-radius:6px`);
-        importantProps.push("font-family:'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Source Han Sans CN',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif");
-        importantProps.push("font-size:0.9em");
-        importantProps.push("line-height:1.7");
+        importantProps.push(`font-family:${typography?.codeFont ?? computed.fontFamily}`);
+        importantProps.push(`font-size:${typography?.codeFontSize ?? computed.fontSize}`);
+        importantProps.push(`line-height:${typography?.codeLineHeight ?? computed.lineHeight}`);
         importantProps.push("overflow-x:auto");
       }
 
@@ -953,6 +1014,23 @@ export function buildWechatHtml(
     };
 
     walkAndInline(container);
+
+    // 公众号编辑器会过滤 <style>，flex gap 无法生效：把 IR 的块间距固化为内联 margin-bottom
+    const gap = typography?.paragraphSpacing || "0.5em";
+    const applyGapMargins = (parent: Element) => {
+      for (const child of Array.from(parent.children)) {
+        if (child.classList.contains("export-app-header")) continue;
+        const style = (child as HTMLElement).style;
+        if (!style.marginBottom || style.marginBottom === "0px") style.marginBottom = gap;
+      }
+    };
+    const exportContent = container.querySelector(".tiptap-export-content");
+    if (exportContent) {
+      applyGapMargins(exportContent);
+      exportContent
+        .querySelectorAll(":scope > blockquote, :scope > .callout")
+        .forEach(applyGapMargins);
+    }
 
     // 清理：移除所有内联 SVG 图标（公众号编辑器不支持 SVG，且这些是编辑器的 UI 图标）
     const svgs = container.querySelectorAll("svg");
@@ -990,7 +1068,7 @@ export function buildWechatHtml(
       // 收集 pre 的样式（背景、边框、内边距等）
       const preStyle = (pre as HTMLElement).getAttribute("style") || "";
       // white-space:pre-wrap 保留缩进空格，同时允许长行自动换行
-      const codeP = "font-family:'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Source Han Sans CN',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:0.85em;line-height:1.7;margin:0;padding:0;white-space:pre-wrap;word-break:break-all;overflow-wrap:break-word;";
+      const codeP = `font-family:${typography?.codeFont ?? "'Microsoft YaHei', 'PingFang SC', sans-serif"};font-size:${typography?.codeFontSize ?? "14px"};line-height:${typography?.codeLineHeight ?? "1.5"};margin:0;padding:0;white-space:pre-wrap;word-break:break-all;overflow-wrap:break-word;`;
 
       // 按行拆分，保留语法高亮 span 结构
       let lineHtmls: string[] = [];
@@ -1158,7 +1236,7 @@ export function buildWechatHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(title)}</title>
 </head>
-<body style="max-width:677px;margin:0 auto;padding:20px 0;font-size:16px;color:#3f3f3f;line-height:1.8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei','Helvetica Neue',Helvetica,Arial,sans-serif;">
+<body style="max-width:677px;margin:0 auto;padding:20px 0;font-size:${escapeHtml(typography?.editorFontSize ?? "16px")};color:#3f3f3f;line-height:${escapeHtml(typography?.editorLineHeight ?? "1.6")};font-family:${escapeHtml(typography?.editorFont ?? "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif")};">
 ${clean}
 </body>
 </html>`;

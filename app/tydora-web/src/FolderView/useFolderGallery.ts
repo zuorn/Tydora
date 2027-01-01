@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useTranslation } from "react-i18next";
 import {
   loadSortSettings,
   saveSortSettings,
@@ -12,7 +11,6 @@ import {
   FILE_SORT_CHANGED_EVENT,
   type FileSortSettings,
 } from "../utils/fileSort";
-import { isWelcomeVaultPath, welcomeVaultVisibleDocs } from "../services/welcomeVault";
 import type { GalleryEntry } from "./types";
 
 interface FsEvent {
@@ -37,8 +35,7 @@ function parentOf(p: string): string {
   return idx > 0 ? norm.slice(0, idx) : norm;
 }
 
-export function useFolderGallery(dirPath: string, vaultPath: string | null) {
-  const { i18n } = useTranslation();
+export function useFolderGallery(dirPath: string) {
   const [entries, setEntries] = useState<GalleryEntry[]>(
     () => galleryCache.get(normKey(dirPath)) ?? [],
   );
@@ -122,18 +119,7 @@ export function useFolderGallery(dirPath: string, vaultPath: string | null) {
     setSortSettings(settings);
   }, []);
 
-  // 介绍仓库：与文件树同口径，按界面语言过滤文档并强制文档清单顺序
-  const sorted = useMemo(() => {
-    if (isWelcomeVaultPath(vaultPath)) {
-      const visible = welcomeVaultVisibleDocs(i18n.language);
-      const dirs = sortFileEntries(entries.filter((e) => e.isDirectory), sortSettings);
-      const files = entries
-        .filter((e) => !e.isDirectory && visible.includes(e.name))
-        .sort((a, b) => visible.indexOf(a.name) - visible.indexOf(b.name));
-      return [...dirs, ...files];
-    }
-    return sortFileEntries(entries, sortSettings);
-  }, [entries, sortSettings, vaultPath, i18n.language]);
+  const sorted = useMemo(() => sortFileEntries(entries, sortSettings), [entries, sortSettings]);
 
   return { entries: sorted, loading, gone, sortSettings, changeSort, reload: () => load(true) };
 }

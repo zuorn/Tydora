@@ -71,7 +71,7 @@ export default function FolderView({
   onTreeRefresh,
 }: FolderViewProps) {
   const { t } = useTranslation();
-  const { entries, loading, gone, sortSettings, changeSort, reload } = useFolderGallery(dirPath, vaultPath);
+  const { entries, loading, gone, sortSettings, changeSort, reload } = useFolderGallery(dirPath);
   const [sortOpen, setSortOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const sortRef = useRef<HTMLDivElement>(null);

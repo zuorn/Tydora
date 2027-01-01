@@ -436,7 +436,9 @@
       "expandLevel": "第{{level}}级",
       "exportAsImage": "导出为图片",
       "copyAsImage": "复制图片",
-      "copyAsImageSuccess": "已复制"
+      "copyAsImageSuccess": "已复制",
+      "copyAsImageSuccessToast": "图片已复制到剪贴板",
+      "copyAsImageFailed": "复制图片失败"
     },
     "graph": {
       "openInNewWindow": "在新窗口中打开",

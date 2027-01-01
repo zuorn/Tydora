@@ -37,6 +37,8 @@ export default function MindmapWindow() {
 
   const [expandLevel, setExpandLevel] = useState(getInitialExpandLevel);
   const [copyFeedback, setCopyFeedback] = useState(false);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
+  const copyToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mindmapViewRef = useRef<MindmapViewHandle>(null);
 
   // 统计：思维导图窗口打开
@@ -169,15 +171,29 @@ export default function MindmapWindow() {
     window.dispatchEvent(new CustomEvent("mindmap-copy-image"));
   }, []);
 
-  // Listen for copy success to show brief feedback
+  // Listen for copy result to show visible feedback
   useEffect(() => {
-    const handler = () => {
+    const showCopyToast = (message: string) => {
+      setCopyToast(message);
+      if (copyToastTimerRef.current) clearTimeout(copyToastTimerRef.current);
+      copyToastTimerRef.current = setTimeout(() => setCopyToast(null), 2000);
+    };
+    const onSuccess = () => {
       setCopyFeedback(true);
       setTimeout(() => setCopyFeedback(false), 1500);
+      showCopyToast(t("settings.mindmap.copyAsImageSuccessToast"));
     };
-    window.addEventListener("mindmap-copy-success", handler);
-    return () => window.removeEventListener("mindmap-copy-success", handler);
-  }, []);
+    const onError = () => {
+      showCopyToast(t("settings.mindmap.copyAsImageFailed"));
+    };
+    window.addEventListener("mindmap-copy-success", onSuccess);
+    window.addEventListener("mindmap-copy-error", onError);
+    return () => {
+      window.removeEventListener("mindmap-copy-success", onSuccess);
+      window.removeEventListener("mindmap-copy-error", onError);
+      if (copyToastTimerRef.current) clearTimeout(copyToastTimerRef.current);
+    };
+  }, [t]);
 
   const handleFit = useCallback(() => mindmapViewRef.current?.fit(), []);
   const handleZoomIn = useCallback(() => mindmapViewRef.current?.zoomIn(), []);
@@ -292,6 +308,7 @@ export default function MindmapWindow() {
           onExpandLevelChange={setExpandLevel}
         />
       </div>
+      {copyToast && <div className="mindmap-copy-toast">{copyToast}</div>}
     </div>
   );
 }
